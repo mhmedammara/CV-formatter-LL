@@ -87,7 +87,8 @@ def traiter(lot_id: str) -> int:
             sortie = travail / "sortie" / version
             arguments = [str(entree), "--sortie", str(sortie), "--donnees", str(lots.DONNEES / "cache"),
                          "--cache-par-empreinte", "--exporter-json", "--photos", str(sortie / "photos"),
-                         "--originaux", str(sortie / "originaux")]
+                         "--originaux", str(sortie / "originaux"),
+                         "--consultants", str(lot.dossier / "consultants.json")]  # noms pour l'historique
             if version == "anonyme":
                 arguments.append("--anonymiser")
             if lot.options.sans_coordonnees:

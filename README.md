@@ -35,7 +35,13 @@ Rien à installer : on ouvre l'adresse du service, on se connecte avec son compt
 dépose les CV (PDF, Word, images ou `.zip` d'un dossier Drive), on choisit la version nominative, anonyme ou les
 deux, puis on télécharge chaque PDF et PowerPoint (et le CV d'origine, même extrait d'un `.zip`), ou tout le lot
 en `.zip`, avec le détail du contrôle affiché pour chaque CV. Les lots restent dans l'historique 30 jours puis
-sont supprimés.
+sont supprimés (durée réglée au déploiement).
+
+**Historique** : chaque ligne nomme les consultants du lot (« Prénom NOM », même pour un lot anonyme : le vrai
+nom est noté à part, dans `lots/<id>/consultants.json`, jamais dans les livrables anonymes ; un `.zip` de
+plusieurs CV s'affiche « Archive .zip · N CV »). Le champ de recherche filtre tout l'historique par prénom et/ou
+nom, dans n'importe quel ordre, sans tenir compte des accents. Les lots anonymes antérieurs retrouvent le nom dans
+l'extraction en cache au premier affichage.
 
 Même programme que la version Windows ; le PDF y est produit par LibreOffice, calé sur le rendu de PowerPoint
 (voir [3.11](#311-rendu-pdf-sous-linux--calage-sur-powerpoint)). Déploiement, coût et administration :

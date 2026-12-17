@@ -89,8 +89,8 @@ def moi(request: Request) -> dict[str, Any]:
 
 
 @app.get("/api/lots")
-def historique(request: Request, page: int = 1) -> dict[str, Any]:
-    return lots.lots_de(utilisateur(request), page)
+def historique(request: Request, page: int = 1, q: str = "") -> dict[str, Any]:
+    return lots.lots_de(utilisateur(request), page, recherche=q[:100])
 
 
 @app.post("/api/lots")

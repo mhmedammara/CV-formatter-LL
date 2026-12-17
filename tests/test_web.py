@@ -86,6 +86,36 @@ def test_historique_pagine(client: TestClient):
     assert client.get("/api/lots", headers=MOI).json()["total"] == 44
 
 
+def test_historique_noms_et_recherche(client: TestClient):
+    """Chaque ligne de l'historique nomme ses consultants (sauf archive .zip de plusieurs CV) ; la recherche par
+    prénom et/ou nom parcourt tous les lots, accents et ordre des mots ignorés."""
+    def lot_de(fichiers: list[str], rapport: list[tuple[str, str]] | None = None, version: str = "nominatif") -> str:
+        lot = _nouveau(client, versions=[version])
+        for nom in fichiers:
+            _deposer(client, lot, nom)
+        client.post(f"/api/lots/{lot}/lancer", headers=MOI)
+        if rapport is not None:
+            lots.ecrire_json(lots.dossier_lot(lot) / "sortie" / version / "rapport.json",
+                             {"cv": [{"source": s, "nom": n} for s, n in rapport]})
+        return lot
+
+    omar = lot_de(["CV_Omar_ITRI.pdf"], [("CV_Omar_ITRI.pdf", "Omar ITRI")])
+    anonyme = lot_de(["CV_Hélène_Durand.pdf"], [("CV_Hélène_Durand.pdf", "H. D.")], "anonyme")
+    archive = lot_de(["equipe.zip"])
+    en_cours = lot_de(["CV_Jade_HANNON.pdf"])
+    vues = {l["id"]: l for l in client.get("/api/lots", headers=MOI).json()["lots"]}
+    assert vues[omar]["consultants"] == ["Omar ITRI"] and not vues[omar]["archive"]
+    assert vues[anonyme]["consultants"] == ["Hélène Durand"]  # pas les initiales : le nom du fichier
+    assert vues[archive]["archive"] and vues[en_cours]["consultants"] == ["Jade HANNON"]
+
+    def cherche(q: str) -> list[str]:
+        return [l["id"] for l in client.get("/api/lots", params={"q": q}, headers=MOI).json()["lots"]]
+
+    assert cherche("itri") == [omar] and cherche("ITRI omar") == [omar]
+    assert cherche("helene durand") == [anonyme] and cherche("hannon") == [en_cours]
+    assert cherche("dupont") == []
+
+
 def test_regles_de_depot(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     lot = _nouveau(client)
     assert _deposer(client, lot, "notes.txt").status_code == 415
@@ -176,6 +206,34 @@ def test_job_traite_un_lot_sans_appel_api(tmp_path: Path, monkeypatch: pytest.Mo
     assert "CV nominatifs/CV Logiclever - Jean DUPONT.json" in noms
     donnees_anonymes = json.loads((sortie / "anonyme" / anonyme["cv"][0]["json"]).read_text(encoding="utf-8"))
     assert "DUPONT" not in json.dumps(donnees_anonymes, ensure_ascii=False) and donnees_anonymes["nom_affiche"] == "J. D."
+
+
+def test_historique_nomme_le_consultant_d_un_lot_anonyme(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Lot anonyme seul : l'historique affiche le vrai nom, noté par le traitement à côté des CV d'origine, jamais
+    dans les livrables anonymes (fichiers de sortie, archive)."""
+    monkeypatch.setattr(lots, "DONNEES", tmp_path / "donnees")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(cli, "export_pdfs", lambda pptx: PdfExport())
+    source = _cv_source(tmp_path)
+    lot = lots.creer("jeanne@logiclever.com", lots.Options(["anonyme"]))
+    (lot.dossier / "entree").mkdir(parents=True)
+    (lot.dossier / "entree" / "profil.pdf").write_bytes(source.read_bytes())  # nom de fichier muet
+    lot.fichiers, lot.lance_le = [{"nom": "profil.pdf", "taille": source.stat().st_size}], lots.maintenant()
+    lot.enregistrer()
+    assert traitement.traiter(lot.id) == 0
+    assert lots.consultants(lots.charger(lot.id)) == ["Jean DUPONT"]
+    # Lot traité avant l'écriture de consultants.json : nom retrouvé dans l'extraction en cache, puis noté.
+    (lot.dossier / "consultants.json").unlink()
+    assert lots.consultants(lots.charger(lot.id)) == ["Jean DUPONT"]
+    assert (lot.dossier / "consultants.json").exists()
+    sortie = lot.dossier / "sortie"
+    for fichier in sortie.rglob("*"):
+        if fichier.is_file() and fichier.suffix in (".json", ".md", ".pptx", ".zip") and "originaux" not in fichier.parts:
+            contenu = fichier.read_bytes()
+            if fichier.suffix in (".pptx", ".zip"):
+                with zipfile.ZipFile(fichier) as z:
+                    contenu = b" ".join(z.read(n) for n in z.namelist() if not n.startswith("CV d'origine/") and n.endswith((".xml", ".json", ".md")))
+            assert b"DUPONT" not in contenu, fichier.name
 
 
 def test_job_garde_l_original_d_un_cv_extrait_d_un_zip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

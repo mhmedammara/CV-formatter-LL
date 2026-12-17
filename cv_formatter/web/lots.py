@@ -183,21 +183,96 @@ def indexer(lot: Lot) -> None:
     ecrire_json(_index(lot.auteur), {"lots": [lot.id] + [i for i in ids if i != lot.id]})
 
 
-def lots_de(auteur: str, page: int = 1, par_page: int = 20) -> dict[str, Any]:
-    """Une page de l'historique d'un utilisateur ; seuls les lots de la page sont lus."""
+def consultants(lot: Lot) -> list[str]:
+    """Consultants du lot, pour l'historique : vrais noms notés par le traitement (consultants.json, hors des
+    livrables : un CV anonyme ne porte que des initiales) ; lots plus anciens : nom affiché sur le CV nominatif,
+    sinon nom du fichier déposé (toujours « Prénom Nom »). Avant traitement : noms des fichiers."""
+    sortie = lot.dossier / "sortie"
+    notes = lire_json(lot.dossier / "consultants.json")
+    nominatif = lire_json(sortie / "nominatif" / "rapport.json")
+    anonyme = lire_json(sortie / "anonyme" / "rapport.json")
+    if notes is None and nominatif is None and anonyme is not None:
+        notes = _noms_depuis_le_cache(lot, anonyme)  # lot anonyme traité avant consultants.json
+    rapport = notes or nominatif or anonyme
+    if rapport is None:
+        return [_nom_de_fichier(f["nom"]) for f in lot.fichiers if not f["nom"].lower().endswith(".zip")]
+    vrais = rapport is notes or rapport is nominatif
+    # « Consultant » : CV sans nom (déjà anonymisé à la source), le nom du fichier en dit plus.
+    return [(cv.get("nom") if vrais and cv.get("nom") != "Consultant" else None) or _nom_de_fichier(cv.get("source", ""))
+            for cv in rapport.get("cv", [])]
+
+
+def _noms_depuis_le_cache(lot: Lot, rapport: dict[str, Any]) -> dict[str, Any] | None:
+    """Vrais noms d'un lot anonyme traité avant l'écriture de consultants.json : lus dans l'extraction en cache
+    (empreinte du CV d'origine), puis notés dans consultants.json pour les affichages suivants."""
+    from ..contenu import name_order_from_filename
+    from ..render_pptx import display_name
+    from ..schema import CV
+
+    entrees: list[dict[str, Any]] = []
+    for cv in rapport.get("cv", []):
+        nom = None
+        original = lot.dossier / "sortie" / "anonyme" / cv["original"] if cv.get("original") else None
+        if original is not None and original.is_file():
+            cache = lire_json(DONNEES / "cache" / f"{hashlib.sha256(original.read_bytes()).hexdigest()}.json")
+            try:
+                extrait = CV.model_validate((cache or {})["cv"])
+            except Exception:
+                extrait = None
+            if extrait is not None and (extrait.prenom or extrait.nom):
+                name_order_from_filename(extrait, cv.get("source", ""), "")
+                nom = display_name(extrait)
+        entrees.append({"source": cv.get("source", ""), "nom": nom})
+    notes = {"cv": entrees}
+    try:
+        ecrire_json(lot.dossier / "consultants.json", notes)
+    except OSError:
+        pass
+    return notes
+
+
+def _nom_de_fichier(nom: str) -> str:
+    """« 2026_CV_Dispo_M._Jade_HANNON (1).pdf » -> « Jade HANNON »."""
+    texte = re.sub(r"\(\d+\)", " ", Path(nom).stem).replace("_", " ")
+    texte = re.sub(r"(?i)\b(\d{4}(-\d{2}){0,2}|cv|dispo|m|mme|mr|mlle)\b\.?", " ", texte)
+    return " ".join(texte.split()).strip(" -–") or Path(nom).stem
+
+
+def _sans_accents(texte: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", texte.lower()) if not unicodedata.combining(c))
+
+
+def lots_de(auteur: str, page: int = 1, par_page: int = 20, recherche: str = "") -> dict[str, Any]:
+    """Une page de l'historique d'un utilisateur ; seuls les lots de la page sont lus. Avec `recherche`
+    (prénom, nom, ou les deux dans n'importe quel ordre), tous ses lots sont parcourus et filtrés."""
     ids = _ids_de(auteur)
-    pages = max(1, -(-len(ids) // par_page))
-    page = min(max(1, page), pages)
+    mots = _sans_accents(recherche).split()
     trouves: list[dict[str, Any]] = []
     disparus: list[str] = []
-    for lot_id in ids[(page - 1) * par_page:page * par_page]:
+
+    def vue(lot_id: str) -> dict[str, Any] | None:
         try:
             lot, etat = charger_avec_statut(lot_id)
         except LotIntrouvable:  # supprimé par la règle de conservation
             disparus.append(lot_id)
-            continue
-        trouves.append({"id": lot.id, "cree_le": lot.cree_le, "fichiers": len(lot.fichiers),
-                        "options": asdict(lot.options), "statut": etat.get("etat")})
+            return None
+        noms = consultants(lot)
+        if mots and not any(all(m in _sans_accents(n) for m in mots) for n in noms):
+            return None
+        return {"id": lot.id, "cree_le": lot.cree_le, "fichiers": len(lot.fichiers), "options": asdict(lot.options),
+                "statut": etat.get("etat"), "consultants": noms,
+                "archive": any(f["nom"].lower().endswith(".zip") for f in lot.fichiers)}
+
+    if mots:
+        tous = [v for i in ids if (v := vue(i))]
+        pages = max(1, -(-len(tous) // par_page))
+        page = min(max(1, page), pages)
+        trouves, total = tous[(page - 1) * par_page:page * par_page], len(tous)
+    else:
+        pages = max(1, -(-len(ids) // par_page))
+        page = min(max(1, page), pages)
+        trouves = [v for i in ids[(page - 1) * par_page:page * par_page] if (v := vue(i))]
+        total = len(ids) - len(disparus)
     if disparus:
         ecrire_json(_index(auteur), {"lots": [i for i in _ids_de(auteur) if i not in disparus]})
-    return {"lots": trouves, "page": page, "pages": pages, "total": len(ids) - len(disparus)}
+    return {"lots": trouves, "page": page, "pages": pages, "total": total}

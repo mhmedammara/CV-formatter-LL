@@ -49,6 +49,7 @@ class Job:
     cv: CV | None = None
     pptx: Path | None = None
     stats: dict[str, int | None] = field(default_factory=dict[str, int | None])
+    consultant: str | None = None  # « Prénom NOM » lu dans le CV (cf. --consultants)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -72,6 +73,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--cache-par-empreinte", action="store_true", help="Extractions enregistrées sous l'empreinte SHA-256 du CV et non sous son nom (cache partagé du service web)")
     parser.add_argument("--photos", type=Path, default=None, help="Dossier des photos recadrées (défaut : <données>/photos)")
     parser.add_argument("--originaux", type=Path, default=None, help="Copie chaque CV traité dans ce dossier, sous un nom unique, et l'indique dans rapport.json (service web : CV d'origine téléchargeable, même extrait d'un .zip)")
+    parser.add_argument("--consultants", type=Path, default=None, metavar="FICHIER", help="Écrit le vrai nom de chaque consultant (même avec --anonymiser) dans ce JSON, hors des livrables (historique du service web)")
     parser.add_argument("--template", type=Path, default=None, help="Modèle PowerPoint à utiliser")
     parser.add_argument("--ouvrir", action="store_true", help="Ouvre le dossier de sortie à la fin")
     parser.add_argument("--version", action="version", version=f"cv_formatter {__version__}")
@@ -515,6 +517,8 @@ def run(args: argparse.Namespace, progress: Progress | None = None) -> int:
                 counter += 1
             used_names.add(candidate_name.lower())
             report.name = name
+            if checked.prenom or checked.nom:
+                job.consultant = display_name(checked)  # vrai nom, même en anonyme (historique du service web)
 
             target = output / f"{candidate_name}.pptx"
             result = render_cv(
@@ -575,6 +579,11 @@ def run(args: argparse.Namespace, progress: Progress | None = None) -> int:
     reports = [j.report for j in jobs] + problems
     report_path = write_report(reports, output / "rapport.md", settings)
     write_report_json(reports, output / "rapport.json", settings)
+    if args.consultants:
+        # Hors des livrables : un CV anonyme et son rapport ne portent que des initiales.
+        args.consultants.parent.mkdir(parents=True, exist_ok=True)
+        args.consultants.write_text(json.dumps({"cv": [{"source": j.path.name, "nom": j.consultant} for j in jobs]},
+                                               ensure_ascii=False, indent=2), encoding="utf-8")
     print()
     for r in reports:
         if r.error:

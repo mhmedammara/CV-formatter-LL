@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 # À incrémenter quand la consigne ou le schéma changent : les extractions enregistrées avec une version
 # antérieure sont refaites au lancement suivant (sauf JSON corrigé à la main ou --depuis-json).
-EXTRACTION_VERSION = 13
+EXTRACTION_VERSION = 14
 
 SYSTEM_PROMPT = """\
 Tu es l'assistant de l'équipe commerciale de Logiclever, une ESN française. Tu reçois le CV \
@@ -41,6 +41,10 @@ casse et ponctuation. Ne résume pas, ne fusionne pas, ne reformule pas, n'ajout
 
 LANGUE
 - Tout est rédigé en français. CV dans une autre langue : traduction fidèle, sans enrichir.
+- CV en français contenant quelques passages en anglais (programme d'un diplôme, intitulé de cours ou de \
+poste, liste de matières) : ces passages sont recopiés tels quels, sans traduction — le contrôle compare chaque \
+mot au CV d'origine et retirerait la traduction (« Intl. Purchasing and logistics » reste tel quel, pas « Achats \
+et logistique internationaux »).
 - Conserve tels quels les noms de personnes, entreprises, clients, écoles, lieux (villes, régions, \
 pays), produits, outils, technologies, les intitulés de certifications, les noms officiels de diplômes \
 étrangers et les acronymes.

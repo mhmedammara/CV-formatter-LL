@@ -27,7 +27,7 @@ from lxml import etree
 from pptx import Presentation
 
 from .config import EMU_PER_CM, LINE_HEIGHT_FACTOR, POWERPOINT_BASELINE
-from .layout import PT_PER_CM, Line, Para, Run, lines
+from .layout import FALLBACK_FONT, PT_PER_CM, Line, Para, Run, lines
 
 # Élément XML de lxml : sa classe publique porte un nom « privé » (_Element) dans les annotations de lxml.
 Element = etree._Element  # pyright: ignore[reportPrivateUsage]
@@ -80,7 +80,7 @@ def _style(rpr: Element | None) -> str:
     latin = rpr.find("a:latin", NS) if rpr is not None else None
     face = latin.get("typeface") if latin is not None else None
     bold = rpr is not None and rpr.get("b") == "1"
-    if face == "Lexend":
+    if face == "Lexend" or face == FALLBACK_FONT:  # Arial : caractères absents de Lexend, mesurés à part (layout)
         return "bold" if bold else "regular"
     if face in FACES and not bold:
         return FACES[face]

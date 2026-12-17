@@ -127,8 +127,13 @@ tant que le CV source n'a pas changé.
 - **OCR** : une page avec moins de 40 caractères de texte mais des images est considérée comme scannée →
   OCR intégré de Windows (français), Tesseract en secours. Le texte OCR est marqué « peu fiable » : les
   contrôles signalent au lieu de retirer (une erreur d'OCR ne doit pas faire disparaître une information vraie).
+- **Lettres espacées** (titres Canva « E X P É R I E N C E S », dates « O C T  2 0 2 1 ») : chaque ligne est aussi
+  relue sans l'espacement des lettres, d'après la position des caractères (entre deux mots, l'écart est plus large
+  qu'entre deux lettres). Cette lecture s'ajoute au texte de référence des contrôles (3.3) ; le texte fourni au
+  modèle reste inchangé.
 - **Date du document** (métadonnées PDF) : sert à avertir quand un CV a plus d'un an.
-- **Photos candidates** : images des pages 1–2 ayant une taille et des proportions de portrait (voir 3.7).
+- **Photos candidates** : images des pages 1–2 ayant une taille et des proportions de portrait ; CV scanné ou mis
+  à plat, visage cherché dans l'image de la page (voir 3.7).
 
 ### 3.2 Extraction par GPT-6 Luna — `extraction.py`, `schema.py`
 
@@ -174,7 +179,9 @@ Chaque information extraite est recherchée dans le texte du CV d'origine (casse
 
 Tolérances voulues : correspondance approchée ≥ 0,85 (fautes corrigées : « Microsft » → « Microsoft »),
 formes collées (« Power BI » = « PowerBI »), texte collé dans le PDF (« de140 » = « de 140 »), nombres écrits
-en lettres (« trois » = 3), suffixes (« 3ème » = « 3ième »).
+en lettres (« trois » = 3), suffixes (« 3ème » = « 3ième »), lettres espacées relues en mots (« M B A » = « MBA »),
+unités accolées à un nombre (« 24 h/24 et 7 j/7 » pour « 24/7 »), mots élidés retrouvés d'un seul tenant même mal
+orthographiés dans le CV (« Aujourd’hui » = « Aujhourdh’ui »).
 
 **Décision** : introuvable → l'élément est **retiré** (une puce, un outil, une certification…) ; pour un champ
 d'une expérience (poste, entreprise, lieu), seul ce champ est vidé. Si le texte de référence est incertain
@@ -218,13 +225,15 @@ La pastille « N ans d'expérience » affiche des années **prouvées par les da
 3. Poste « en cours » : compté **jusqu'à aujourd'hui** ; si le CV a plus d'un an, un avertissement demande de
    vérifier qu'il est toujours d'actualité.
 4. Dates à l'année seule : « 2020 – 2022 » = 2 ans ; face à une date au mois près, l'année seule est lue au
-   milieu de l'année.
+   milieu de l'année. Une date seule (« Octobre 2023 », « 2024 ») donne le début, pas la durée : elle compte pour
+   son mois et rend le calcul incomplet.
 5. **Arrondi à l'année supérieure** dès qu'au moins un mois d'expérience est prouvé (33 mois → 3 ans) ;
    aucune expérience prouvée → pas de pastille.
-6. Si le CV **écrit** un nombre d'années, il est **vérifié** : si les dates en justifient moins, c'est le nombre
-   justifié qui s'affiche (« le CV annonce 8 ans mais ses dates n'en justifient que 6 ») ; si les dates en
-   justifient autant ou plus, c'est le nombre écrit qui s'affiche (jamais plus que ce que le consultant annonce) ;
-   si le CV n'a pas de dates, le nombre écrit est gardé et signalé « à confirmer ».
+6. Si le CV **écrit** un nombre d'années, il est **vérifié** : si les dates en justifient autant ou plus, c'est le
+   nombre écrit qui s'affiche (jamais plus que ce que le consultant annonce) ; si des dates **complètes** en
+   justifient moins, c'est le nombre justifié (« le CV annonce 8 ans mais ses dates n'en justifient que 6 ») ; si
+   les dates sont incomplètes (poste non daté, date seule) et en justifient moins, le nombre écrit est gardé et
+   signalé « à confirmer ».
 
 Le détail du calcul (mois retenus, expériences exclues et pourquoi) figure dans le rapport.
 
@@ -244,7 +253,10 @@ Le modèle a été **calibré sur le rendu réel de PowerPoint**, dont il repren
   de même ;
 - le texte rendu est jusqu'à 0,75 % plus large que calculé (tailles arrondies au 1/600 de pouce : 8 pt rendu à
   8,04 pt) : marge de 1 % sur la largeur. La hauteur, elle, est exacte ; une marge de 0,5 % reste pour les
-  imprévus (glyphe absent de Lexend rendu dans une autre police…).
+  imprévus ;
+- les caractères absents de Lexend (« → ») sont écrits en Arial dans un run à part et mesurés avec ses métriques
+  (Liberation Sans sous Linux, identiques) : sans cela, PowerPoint les dessinait en Times New Roman et
+  LibreOffice faisait chevaucher la flèche et le mot suivant.
 
 Contrôle : PowerPoint, interrogé sur la hauteur réelle du texte de chaque zone des 14 CV de test (75 zones),
 ne signale aucun débordement. C'est ce qui permet de garantir qu'un texte tient dans sa zone sans le vérifier
@@ -260,8 +272,9 @@ ne signale aucun débordement. C'est ce qui permet de garantir qu'un texte tient
 
 **En-tête.**
 - Nom « Prénom NOM » : sur une ligne de préférence (37 → 28 pt), sinon deux lignes (jusqu'à 22 pt), puis trois.
-- Titre du consultant ajouté sous le nom (le modèle n'a pas de champ titre) : ≤ 2 lignes, raccourci au premier
-  séparateur (« — », « | »…) s'il est trop long, en dernier recours tronqué avec « … » visible.
+- Titre du consultant ajouté sous le nom (le modèle n'a pas de champ titre) : ≤ 2 lignes ; s'il est trop long,
+  coupé à un séparateur (« — », « | »…) en gardant le plus de segments possible (« A – B – C » → « A – B », puis
+  « A »), en dernier recours tronqué avec « … » visible.
 - Pastille d'expérience : élargie si besoin ; supprimée s'il n'y a rien de prouvé.
 - Coordonnées : lignes absentes supprimées avec leur icône, les autres restent groupées et centrées sur
   l'emplacement du bloc ; icônes sur l'axe des icônes de section, centrées sur leur ligne ; police réduite pour
@@ -298,21 +311,28 @@ gras. La ligne « Environnement » n'est plus affichée.
 **Typographie** : nettoyage des puces (puce parasite, ponctuation finale, majuscule initiale sans toucher aux
 graphies de marque comme « spaCy » ou « eMI3 ») ; titres, postes et diplômes saisis en MAJUSCULES remis en casse
 normale en gardant les sigles (« CHEF DE PROJET SI JUNIOR » → « Chef de projet SI junior ») — jamais les noms
-d'entreprise ; périodes en français (« Juin 2022 – Aujourd'hui ») si elles concordent avec le texte du CV, sinon
-le texte du CV tel quel ; expériences triées de la plus récente à la plus ancienne ; une formation également
-rangée en certification n'est affichée qu'une fois.
+d'entreprise ; périodes en français (« Juin 2022 – Aujourd'hui », « 09/2025 » → « Septembre 2025 ») si le code
+les relit sans ambiguïté dans le texte du CV, sinon le texte du CV tel quel ; expériences triées de la plus
+récente à la plus ancienne ; une formation également rangée en certification n'est affichée qu'une fois.
 
 ### 3.7 Photo — `pdf_source.py`
 
 1. **Candidates** : images de 60 px minimum, proportions 0,55–1,8, occupant 0,2 % à 15 % de la page.
-2. **Choix** : le modèle reçoit les vignettes et indique laquelle est le visage du consultant (ou aucune).
+   **CV scanné ou mis à plat** (aucune de ces images ne contient de visage) : la photo fait partie d'une image qui
+   couvre la page ; on y cherche un visage (confiance ≥ 80 %, pages 1–2) et on découpe la photo autour : la tache
+   qui se détache du fond (enveloppe convexe : cadre rond ou rectangulaire, veste sombre sur bandeau sombre
+   comprise), sinon un carré centré sur le visage.
+2. **Choix** : le modèle reçoit les vignettes et indique laquelle est le visage du consultant (ou aucune). Une photo
+   de page scannée que le modèle n'a pas vue (extraction antérieure, cf. `candidats_photo` dans `_meta`) est
+   retenue d'office.
 3. **Recadrage sur la zone réellement visible** : la page est rendue avec l'image remplacée par un aplat noir,
    puis par un aplat blanc ; les pixels qui changent entre les deux rendus sont exactement ceux que l'image couvre
    dans le CV — y compris pour une photo **pivotée**, rognée en **cercle** ou **détourée**, et quelles que soient
    les couleurs de la photo et de ce qu'il y a derrière (bandeau sombre, page blanche). Forme irrégulière
-   (ovale, « galet ») : plus grand cercle de la forme qui contient
-   tout le visage (repéré par le détecteur), sinon forme d'origine conservée — jamais de visage coupé. Puis
-   recadrage carré (haut privilégié pour un portrait vertical), JPEG 800 px.
+   (ovale, « galet », photo entamée par un badge posé dessus) : plus grand cercle de la forme qui contient
+   tout le visage (repéré par le détecteur), cheveux et menton compris si la forme le permet, sinon le visage
+   seul ; à défaut forme d'origine conservée — jamais de visage coupé. Puis recadrage carré (haut privilégié pour
+   un portrait vertical), JPEG 800 px.
 4. **Contrôle du visage** (`visage.py`) : la photo retenue passe dans un détecteur de visage local (YuNet
    d'OpenCV, modèle de 230 Ko sous licence MIT fourni dans `assets/`) — gratuit, hors ligne, indépendant du LLM.
    Le visage doit être net (confiance ≥ 60 %) et assez grand (≥ 12 % de la largeur).

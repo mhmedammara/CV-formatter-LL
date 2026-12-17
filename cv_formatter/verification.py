@@ -69,6 +69,8 @@ class Reference:
     def build(cls, text: str, links: list[str]) -> "Reference":
         # On découpe aussi aux frontières lettres/chiffres : « de140 » (texte collé) donne « de » et « 140 ».
         toks = tokens(text) + re.findall(r"[a-z]+|[0-9]+", norm(text))
+        # Mots élidés aussi lus d'un seul tenant (« aujourdhui ») : retrouvés même mal orthographiés dans le CV.
+        toks += [w.replace("'", "") for w in re.findall(r"[a-z0-9]+(?:'[a-z0-9]+)+", norm(text))]
         vocab: dict[int, list[str]] = {}
         for tok in set(toks):
             if len(tok) >= 4:
@@ -119,16 +121,25 @@ _WORD = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9][\wÀ-ÖØ-öø-ÿ'’.+#&/-]*")
 
 def _ground(word: str, ref: Reference, missing: list[str]) -> None:
     """Ajoute à `missing` les parties du mot introuvables dans le CV."""
-    for tok in tokens(word):
-        # « 3ème » / « 3ième », « v8 » : on contrôle séparément la partie chiffrée et la partie lettres.
-        parts = re.findall(r"[a-z]+|[0-9]+", tok) if any(c.isdigit() for c in tok) and not tok.isdigit() else [tok]
-        if ref.has(tok):
-            continue
-        for part in parts:
-            if part.isalpha() and len(part) <= 4 and len(parts) > 1:
-                continue  # suffixe court (ème, x, v…) : seule la partie chiffrée compte
-            if not ref.has(part) and tok not in missing:
-                missing.append(tok)
+    with_digit = any(c.isdigit() for c in word)
+    for piece in re.split(r"[-/]", word):
+        folded = norm(piece)
+        if "'" in folded:
+            whole = re.sub(r"[^a-z0-9]", "", folded)
+            if len(whole) >= 5 and ref.has(whole):
+                continue  # mot élidé retrouvé d'un seul tenant : « Aujourd'hui » face à « Aujhourdh’ui » dans le CV
+        for tok in tokens(piece):
+            if with_digit and len(tok) == 1 and tok.isalpha():
+                continue  # unité accolée à un nombre (« 24 h/24 », « 7 j/7 » pour « 24/7 ») : seul le nombre compte
+            # « 3ème » / « 3ième », « v8 » : on contrôle séparément la partie chiffrée et la partie lettres.
+            parts = re.findall(r"[a-z]+|[0-9]+", tok) if any(c.isdigit() for c in tok) and not tok.isdigit() else [tok]
+            if ref.has(tok):
+                continue
+            for part in parts:
+                if part.isalpha() and len(part) <= 4 and len(parts) > 1:
+                    continue  # suffixe court (ème, x, v…) : seule la partie chiffrée compte
+                if not ref.has(part) and tok not in missing:
+                    missing.append(tok)
 
 
 def check_name(text: str, ref: Reference) -> list[str]:

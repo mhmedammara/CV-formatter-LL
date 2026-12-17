@@ -24,7 +24,7 @@ from .config import DATA_DIR, DEFAULT_EFFORT, DEFAULT_MODEL, DEFAULT_OUTPUT_DIR,
 from .controle import CONTROLE_VERSION, apply_verdicts, fingerprint, fingerprint_data, photo_verdict, run_cross_check, verdicts_from_json, verdicts_to_json
 from .export_pdf import embed_fonts, export_pdfs
 from .extraction import EXTRACTION_VERSION, api_key_available, extract_cv, make_client, message_erreur_api
-from .pdf_source import SUPPORTED_SUFFIXES, SourceDocument, load_source, save_photo, square_photo
+from .pdf_source import SUPPORTED_SUFFIXES, PhotoCandidate, SourceDocument, load_source, save_photo, square_photo
 from .rapport import CVReport, write_report, write_report_json
 from .render_pptx import display_name, render_cv
 from .schema import CV
@@ -197,6 +197,19 @@ def photo_decision(local: FaceCheck, llm_ok: bool | None, llm_why: str, edited: 
     return False, f"photo retirée ({reason}) — voir la vignette dans le rapport"
 
 
+def photo_choice(chosen: int | None, candidates: list[PhotoCandidate], shown: int | None) -> int | None:
+    """Numéro de la photo retenue (1 = première candidate), ou None.
+
+    En principe celle que le modèle a choisie. Exception : une photo découpée dans une page scannée que le modèle
+    n'a pas vue (extraction antérieure à la détection des visages dans les pages scannées : `shown`, nombre de
+    candidates qui lui ont été proposées, diffère) est retenue d'office, le visage ayant déjà été détecté."""
+    if chosen and 1 <= chosen <= len(candidates):
+        return chosen
+    if shown != len(candidates):
+        return next((c.index for c in candidates if c.from_page), None)
+    return None
+
+
 def cached_controle(job: Job) -> dict[str, Any] | None:
     """Contre-vérification enregistrée, si elle porte sur ces données et la version courante des contrôles."""
     if job.stored is None:
@@ -356,6 +369,7 @@ def run(args: argparse.Namespace, progress: Progress | None = None) -> int:
                     "version_extraction": EXTRACTION_VERSION,
                     "date": dt.datetime.now().isoformat(timespec="seconds"),
                     "empreinte": fingerprint(cv),
+                    "candidats_photo": len(source.candidates),  # photos proposées au modèle (cf. photo_choice)
                     "outil": f"cv_formatter {__version__}",
                     **stats,
                 },
@@ -447,11 +461,13 @@ def run(args: argparse.Namespace, progress: Progress | None = None) -> int:
                 report.warnings.append(years_warning)
 
             photo_path = None
-            if args.anonymiser:
-                report.photo = "retirée (anonymisation)"
-            elif checked.photo_candidate and 1 <= checked.photo_candidate <= len(source.candidates):
-                candidate = source.candidates[checked.photo_candidate - 1]
-                where = f"image n° {candidate.index}, page {candidate.page + 1}"
+            choice = photo_choice(checked.photo_candidate, source.candidates, meta.get("candidats_photo"))
+            if args.anonymiser and choice:
+                report.photo = "retirée (anonymisation)"  # CV sans photo : messages ordinaires ci-dessous
+            elif choice:
+                candidate = source.candidates[choice - 1]
+                where = (f"visage repéré sur la page {candidate.page + 1} scannée" if candidate.from_page
+                         else f"image n° {candidate.index}, page {candidate.page + 1}")
                 saved = save_photo(candidate, photo_dir / f"{job.data_file.stem}.jpg")
                 report.photo_file = saved
                 local = check_face(square_photo(candidate.image))
@@ -468,7 +484,7 @@ def run(args: argparse.Namespace, progress: Progress | None = None) -> int:
                     report.warnings.append(f"Photo : {warning}")
             elif source.candidates:
                 report.photo = f"aucune retenue ({len(source.candidates)} image(s) écartée(s) : pas une photo du consultant)"
-                faces = [c for c in source.candidates if check_face(square_photo(c.image)).found]
+                faces = [] if args.anonymiser else [c for c in source.candidates if check_face(square_photo(c.image)).found]
                 if faces:
                     report.warnings.append(
                         f"Photo : {len(faces)} image(s) écartée(s) contiennent un visage — vérifier qu'il ne manque pas la photo du consultant"

@@ -12,6 +12,7 @@ import tempfile
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pymupdf
@@ -63,6 +64,7 @@ class TextLine:
     text: str
     left: float = 0.0
     size: float = 0.0
+    despaced: str | None = None  # même ligne sans l'espacement des lettres (« O C T  2 0 2 1 » -> « OCT 2021 »)
 
 
 @dataclass
@@ -127,6 +129,7 @@ class PhotoCandidate:
     xref: int
     image: Image.Image  # zone réellement visible, hors-masque blanchi
     fill_ratio: float
+    from_page: bool = False  # photo découpée dans une image couvrant la page (CV scanné), autour d'un visage
 
     def thumbnail_png(self, size: int = 320) -> bytes:
         thumb = self.image.copy()
@@ -174,7 +177,7 @@ class SourceDocument:
         if name:
             first_page = sorted((k for k in blocks if k[0] == 0), key=lambda k: self.lines[blocks[k][0]].top)
             for key in first_page:
-                words = set(re.findall(r"[a-z0-9]+", _fold(" ".join(self.lines[i].text for i in blocks[key]))))
+                words = set(re.findall(r"[a-z0-9]+", _fold(" ".join(self.lines[i].despaced or self.lines[i].text for i in blocks[key]))))
                 if name <= words and len(blocks[key]) <= 8:
                     excluded.update(blocks[key])
                     break
@@ -182,7 +185,7 @@ class SourceDocument:
         title = _fold(titre or "")
         if title:
             for i, line in enumerate(self.lines):
-                folded = _fold(line.text)
+                folded = _fold(line.despaced or line.text)
                 if line.page == 0 and folded and (folded == title or (len(folded) >= 12 and folded in title)):
                     excluded.add(i)
         # 3. En-têtes et pieds de page répétés sur plusieurs pages (nom de l'ESN, mention « confidentiel »…).
@@ -191,7 +194,9 @@ class SourceDocument:
         for i in margin:
             pages.setdefault(_fold(self.lines[i].text), set()).add(self.lines[i].page)
         excluded.update(i for i in margin if len(pages[_fold(self.lines[i].text)]) >= 2)
-        text = "\n".join(line.text for i, line in enumerate(self.lines) if i not in excluded)
+        text = "\n".join(
+            line.text + (f"\n{line.despaced}" if line.despaced else "") for i, line in enumerate(self.lines) if i not in excluded
+        )
         return URL_RE.sub(" ", EMAIL_RE.sub(" ", text))
 
     @property
@@ -325,20 +330,27 @@ def best_circle(inside: NDArray[np.bool_], keep: tuple[float, float, float, floa
 
 def _inscribed_circle(image: Image.Image, mask: Image.Image) -> Image.Image | None:
     """Photo coupée par une forme quelconque (ovale, « galet ») : on garde le plus grand cercle entièrement rempli
-    par la photo ET contenant tout le visage (cheveux et menton compris), extérieur blanchi. Sans cela, les bords
-    blancs de la forme apparaîtraient dans le cadre. None (forme d'origine conservée) si aucun visage n'est trouvé
-    ou si aucun cercle de la forme ne contient le visage."""
+    par la photo ET contenant tout le visage (cheveux et menton compris si la forme le permet), extérieur blanchi.
+    Sans cela, les bords blancs de la forme, ou les encoches laissées par un badge posé sur la photo, apparaîtraient
+    dans le cadre. None (forme d'origine conservée) si aucun visage n'est trouvé ou si aucun cercle de la forme ne
+    contient le visage."""
     face = find_face(image)
     if face is None:
         return None
     fx, fy, fw, fh = face.box
-    keep = (max(fx - 0.25 * fw, 0), max(fy - 0.45 * fh, 0), min(fx + 1.25 * fw, image.width - 1), min(fy + 1.2 * fh, image.height - 1))
-    circle = best_circle(np.asarray(mask) > 0, keep)
+    inside = np.asarray(mask) > 0
+    # Marges autour du visage (côtés, haut, bas, en fraction du visage) : cheveux et menton d'abord ; si la forme
+    # est entamée (badge « 8 ans d'expérience » posé sur la photo), marges réduites plutôt que des encoches blanches.
+    circle: tuple[int, int, int] | None = None
+    for side, top, bottom in ((0.25, 0.45, 0.2), (0.12, 0.25, 0.1), (0.03, 0.1, 0.03), (0.0, 0.0, 0.0)):
+        keep = (max(fx - side * fw, 0), max(fy - top * fh, 0), min(fx + (1 + side) * fw, image.width - 1), min(fy + (1 + bottom) * fh, image.height - 1))
+        found = best_circle(inside, keep)
+        if found is not None and found[2] >= 0.3 * min(mask.size):
+            circle = found
+            break
     if circle is None:
         return None
     cx, cy, r = circle
-    if r < 0.3 * min(mask.size):
-        return None
     square = image.crop((cx - r, cy - r, cx + r, cy + r))
     disc = Image.new("L", square.size, 0)
     ImageDraw.Draw(disc).ellipse((0, 0, square.width - 1, square.height - 1), fill=255)
@@ -371,19 +383,147 @@ def _photo_candidates(pdf_bytes: bytes, doc: pymupdf.Document) -> list[PhotoCand
     return candidates
 
 
+SPACED_MIN_LETTERS = 3  # lettres isolées consécutives à partir desquelles un passage est lu comme espacé
+
+
+def despace(chars: list[dict[str, Any]], size: float) -> str | None:
+    """Ligne aux lettres espacées (titres Canva « E X P É R I E N C E S », « O C T  2 0 2 1  À  M A I ») réécrite
+    sans l'espacement des lettres (« OCT 2021 À MAI »), ou None si la ligne n'en contient pas.
+
+    Les mots se retrouvent d'après la position des caractères : entre deux mots, l'écart est nettement plus large
+    que l'espacement régulier des lettres. Sert au texte de référence du contrôle : un mot court (« MBA », « AVR »,
+    « BNP ») n'y figurait que lettre par lettre et passait pour inventé."""
+    groups: list[list[dict[str, Any]]] = [[]]
+    for char in chars:
+        if char["c"].isspace():
+            if groups[-1]:
+                groups.append([])
+        else:
+            groups[-1].append(char)
+    groups = [g for g in groups if g]
+    runs: list[tuple[int, int]] = []  # passages [début, fin) de lettres isolées
+    i = 0
+    while i < len(groups):
+        j = i
+        while j < len(groups) and len(groups[j]) == 1:
+            j += 1
+        if j - i >= SPACED_MIN_LETTERS:
+            runs.append((i, j))
+        i = max(j, i + 1)
+    if not runs:
+        return None
+    words: list[str] = []
+    done = 0
+    for start, end in runs:
+        words += ["".join(c["c"] for c in g) for g in groups[done:start]]
+        gaps = [groups[k + 1][0]["bbox"][0] - groups[k][0]["bbox"][2] for k in range(start, end - 1)]
+        base = min(gaps)
+        threshold = base + max(0.6 * base, 0.08 * size)  # au-delà : espace entre deux mots
+        word = groups[start][0]["c"]
+        for k in range(start + 1, end):
+            if gaps[k - start - 1] > threshold:
+                words.append(word)
+                word = ""
+            word += groups[k][0]["c"]
+        words.append(word)
+        done = end
+    words += ["".join(c["c"] for c in g) for g in groups[done:]]
+    return " ".join(words)
+
+
+PAGE_IMAGE_MIN_AREA = 0.15  # au-delà, une image n'est pas une photo mais une page scannée ou un fond
+PAGE_FACE_MIN_SCORE = 0.8  # visage cherché dans une page entière : seuil plus strict que pour une photo isolée
+
+
+def _photo_around_face(page_image: Image.Image, box: tuple[float, float, float, float]) -> tuple[Image.Image, float]:
+    """Photo découpée autour d'un visage repéré dans le rendu d'une page : la tache qui se détache du fond autour du
+    visage (photo ronde sur un bandeau, photo rectangulaire sur la page), sinon un carré centré sur le visage.
+    Renvoie l'image (hors-forme blanchi, comme pour une photo isolée) et la part du cadre qu'elle remplit."""
+    import cv2
+
+    fx, fy, fw, fh = box
+    side = max(fw, fh)
+    cx, cy = fx + fw / 2, fy + fh / 2
+    x0, y0 = int(max(0, cx - 3 * side)), int(max(0, cy - 3 * side))
+    x1, y1 = int(min(page_image.width, cx + 3 * side)), int(min(page_image.height, cy + 3 * side))
+    window = np.asarray(page_image.crop((x0, y0, x1, y1)), dtype=np.int16)
+    # Fond : couleur la plus fréquente sur le pourtour de la fenêtre (la page, ou le bandeau qui entoure la photo).
+    border = np.concatenate([window[0], window[-1], window[:, 0], window[:, -1]])
+    colors, counts = np.unique((border // 16).reshape(-1, 3), axis=0, return_counts=True)
+    background = colors[counts.argmax()] * 16 + 8
+    distinct = (np.abs(window - background).max(axis=2) > 40).astype(np.uint8)
+    _, labels = cv2.connectedComponents(distinct, connectivity=8)
+    label = labels[min(int(cy) - y0, labels.shape[0] - 1), min(int(cx) - x0, labels.shape[1] - 1)]
+    if label:
+        # Enveloppe convexe : un cadre photo est rond ou rectangulaire ; les zones de la photo proches du fond (veste
+        # sombre sur un bandeau marine, mur blanc sur la page) ne doivent pas l'entamer.
+        hull = cv2.convexHull(cv2.findNonZero((labels == label).astype(np.uint8)))
+        shape = np.zeros(labels.shape, np.uint8)
+        cv2.fillConvexPoly(shape, hull, 1)
+        ys, xs = np.nonzero(shape)
+        bx0, by0, bx1, by1 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+        w, h = bx1 - bx0, by1 - by0
+        contains_face = bx0 <= fx - x0 + 0.05 * fw and by0 <= fy - y0 + 0.05 * fh and bx1 >= fx - x0 + 0.95 * fw and by1 >= fy - y0 + 0.95 * fh
+        if contains_face and 1.1 * side <= min(w, h) and max(w, h) <= 4.5 * side and 0.5 <= w / h <= 2.0:
+            image = page_image.crop((x0 + bx0, y0 + by0, x0 + bx1, y0 + by1))
+            mask = Image.fromarray(shape[by0:by1, bx0:bx1] * 255)
+            fill = float(shape[by0:by1, bx0:bx1].mean())
+            if fill < 0.92:  # photo ronde ou détourée : même traitement qu'une photo isolée
+                image = _inscribed_circle(image, mask) or Image.composite(image, Image.new("RGB", image.size, "white"), mask)
+            return image, fill
+    # Aucune forme nette : carré centré sur le visage (cheveux, menton et col compris).
+    half = 1.2 * fh
+    left, top = max(0.0, cx - half), max(0.0, cy + 0.15 * fh - half)
+    right, bottom = min(float(page_image.width), cx + half), min(float(page_image.height), cy + 0.15 * fh + half)
+    return page_image.crop((int(left), int(top), int(right), int(bottom))), 1.0
+
+
+def _page_face_candidates(doc: pymupdf.Document, first_index: int) -> list[PhotoCandidate]:
+    """CV scanné, photographié ou mis à plat : la photo n'est pas une image à part, elle fait partie d'une image
+    qui couvre la page (écartée comme photo par sa taille). On y cherche le visage du consultant (pages 1 et 2)."""
+    candidates: list[PhotoCandidate] = []
+    for page_index in range(min(2, doc.page_count)):
+        page = doc[page_index]
+        page_area = page.rect.width * page.rect.height
+        large: list[pymupdf.Rect] = []
+        for info in page.get_image_info():
+            rect = pymupdf.Rect(info["bbox"]) & page.rect
+            if not rect.is_empty and rect.width * rect.height / page_area > PAGE_IMAGE_MIN_AREA:
+                large.append(rect)
+        if not large:
+            continue
+        zoom = min(4.0, 2400 / max(page.rect.width, page.rect.height))
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+        rendered = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+        face = find_face(rendered)
+        if face is None or face.score < PAGE_FACE_MIN_SCORE:
+            continue
+        fx, fy, fw, fh = face.box
+        center = pymupdf.Point((fx + fw / 2) / zoom, (fy + fh / 2) / zoom)
+        if not any(center in r for r in large) or not 0.03 <= fw / rendered.width <= 0.4:
+            continue  # visage dessiné hors de l'image de fond, ou trop petit / trop grand pour une photo de CV
+        image, fill = _photo_around_face(rendered, face.box)
+        if min(image.size) >= 80:
+            candidates.append(PhotoCandidate(first_index + len(candidates) + 1, page_index, 0, image, fill, from_page=True))
+    return candidates
+
+
 def _text_lines(page: pymupdf.Page, index: int) -> list[TextLine]:
     height = page.rect.height or 1.0
     width = page.rect.width or 1.0
     lines: list[TextLine] = []
-    for number, block in enumerate(page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]):
+    for number, block in enumerate(page.get_text("rawdict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]):
         if block.get("type") != 0:
             continue
         for line in block["lines"]:
-            text = fix_text("".join(span["text"] for span in line["spans"])).strip()
+            chars = [char for span in line["spans"] for char in span["chars"]]
+            text = fix_text("".join(char["c"] for char in chars)).strip()
             if text:
                 x0, y0, _, y1 = line["bbox"]
                 size = max(span["size"] for span in line["spans"])
-                lines.append(TextLine(index, number, y0 / height, y1 / height, text, x0 / width, size))
+                spaced = despace(chars, size)
+                despaced = fix_text(spaced).strip() if spaced else None
+                lines.append(TextLine(index, number, y0 / height, y1 / height, text, x0 / width, size, despaced))
     return lines
 
 
@@ -430,13 +570,17 @@ def load_source(path: Path, with_photos: bool = True) -> SourceDocument:
             if uri and uri not in links:
                 links.append(uri)
     candidates = _photo_candidates(pdf_bytes, doc) if with_photos else []
+    if with_photos and not any(find_face(c.image) for c in candidates):
+        # Aucune photo à part : CV scanné ou mis à plat, la photo peut faire partie de l'image de la page.
+        candidates += _page_face_candidates(doc, len(candidates))
     source = SourceDocument(
         path=path,
         pdf_bytes=pdf_bytes,
         sha256=sha,
         page_count=doc.page_count,
         text="\n".join(parts),
-        reference_text="\n".join(parts + sorted_parts),
+        # Lignes aux lettres espacées ajoutées sous leur forme lisible (le texte fourni au modèle reste inchangé).
+        reference_text="\n".join(parts + sorted_parts + [line.despaced for line in lines if line.despaced]),
         links=links,
         ocr_pages=ocr_pages,
         ocr_engine=ocr.engine_name() if ocr_pages else None,

@@ -164,19 +164,19 @@ def parse_period(text: str | None) -> tuple[str | None, str | None]:
 
 
 def _dates_consistent(exp: Experience) -> bool:
-    """Vérifie que début/fin normalisés correspondent à la période écrite dans le CV."""
-    if not exp.periode_texte:
+    """Vérifie que début/fin normalisés correspondent à la période écrite dans le CV, relue par le code
+    (mois en lettres ou en chiffres : « 09/2025 – Aujourd’hui », « Aout 2022 »)."""
+    if not exp.periode_texte or parse_date(exp.debut) is None:
         return False
-    start = parse_date(exp.debut)
-    end = parse_date(exp.fin) if exp.fin != "present" else None
-    if start is None:
+    return parse_period(exp.periode_texte) == (exp.debut, exp.fin)
+
+
+def single_date(exp: Experience) -> bool:
+    """Période réduite à une seule date (« Octobre 2023 », « 2024 ») : le début est connu, pas la durée."""
+    if not exp.periode_texte or exp.fin == "present" or exp.debut is None or exp.debut != exp.fin:
         return False
-    years_text = {int(y) for y in re.findall(r"(?<!\d)((?:19|20)\d{2})(?!\d)", exp.periode_texte)}
-    years_dates = {start[0]} | ({end[0]} if end else set[int]())
-    if years_text != years_dates:
-        return False
-    months_dates = [m for m in (start[1], end[1] if end else None) if m]
-    return months_in_text(exp.periode_texte) == months_dates
+    folded = strip_accents(re.sub(r"\(.*?\)", " ", exp.periode_texte).lower())
+    return len(re.findall(r"\d{1,2}[/.]\d{4}|(?<!\d)(?:19|20)\d{2}(?!\d)", folded)) == 1 and not _PRESENT_WORDS.search(folded)
 
 
 def _fmt(date: Date) -> str:
@@ -236,7 +236,8 @@ def computed_years(cv: CV, document_date: dt.date | None = None) -> tuple[int | 
     jusqu'à aujourd'hui ; si le CV (date du PDF) a plus d'un an, un avertissement invite à vérifier
     qu'il l'est toujours. Union des périodes (les trous ne comptent pas), arrondi à l'année supérieure
     dès qu'au moins un mois est prouvé (aucune expérience prouvée : pas de pastille).
-    Renvoie (années, détail, complet, avertissement) ; complet = toutes les expériences pro sont datées.
+    Renvoie (années, détail, complet, avertissement) ; complet = toutes les expériences pro ont une période
+    complète (une date seule, « Octobre 2023 », ne dit pas la durée).
     """
     today = dt.date.today()
     now_index = today.year * 12 + today.month  # mois en cours inclus
@@ -255,6 +256,10 @@ def computed_years(cv: CV, document_date: dt.date | None = None) -> tuple[int | 
         if start is None or (end is None and exp.fin != "present"):
             complete = False
             continue
+        if single_date(exp):
+            # « Octobre 2023 » : la durée n'est pas écrite. Le mois reste compté, mais les dates ne prouvent plus
+            # le total : elles ne peuvent pas faire baisser le nombre annoncé par le CV (13 ans affichés 6).
+            complete = False
         end_is_precise = exp.fin == "present" or (end is not None and end[1] is not None)
         start_index = _index(start, False, end_is_precise)
         if end is None:  # poste en cours
@@ -300,17 +305,18 @@ def experience_label(cv: CV, document_date: dt.date | None = None) -> tuple[str 
     warning = stale
     if stated:
         quote = f"« {cv.annees_experience.citation} »" if cv.annees_experience.citation else str(stated)
-        if computed is not None and complete and computed < stated:
+        if computed is not None and computed >= stated:
+            # Les dates prouvent au moins le nombre annoncé, même s'il en manque (poste non daté, date seule).
+            years = stated
+            origin = f"mentionné dans le CV : {quote}, cohérent avec les dates ({detail})"
+        elif computed is not None and complete:
             years = computed
             origin = f"le CV annonce {stated} ans ({quote}) mais ses dates n'en justifient que {computed} : {computed} retenu ({detail})"
             warning = " ; ".join(x for x in (f"Années d'expérience ramenées de {stated} (annoncé) à {computed} (justifié par les dates)", stale) if x)
-        elif computed is None or not complete:
+        else:
             years = stated
             origin = f"mentionné dans le CV : {quote} — non vérifiable par les dates ({detail})"
             warning = " ; ".join(x for x in (f"Années d'expérience ({stated}) annoncées par le CV mais non vérifiables : à confirmer", stale) if x)
-        else:
-            years = stated
-            origin = f"mentionné dans le CV : {quote}, cohérent avec les dates ({detail})"
     else:
         if computed is None:
             return None, f"non affiché ({detail})", None

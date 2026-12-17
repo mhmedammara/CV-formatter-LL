@@ -865,3 +865,243 @@ def test_extraction_request_shape():
         check_response(NS(status="incomplete", incomplete_details=NS(reason="max_output_tokens"), output=[]))
     with pytest.raises(ExtractionError):
         check_response(NS(status="completed", output=[NS(type="message", content=[NS(type="refusal", refusal="non")])]))
+
+
+# --- Audit des CV traités en production (décembre 2026) ------------------------------------------
+
+
+def _spaced_chars(text: str, letter_gap: float = 2.0, word_gap: float = 4.4, width: float = 5.0) -> list[dict[str, Any]]:
+    """Caractères d'une ligne aux lettres espacées, à la manière de Canva : chaque lettre suivie d'une espace qui la
+    touche ; entre deux mots, l'écart est plus large."""
+    chars: list[dict[str, Any]] = []
+    x = 0.0
+    words = text.split(" ")
+    for wi, word in enumerate(words):
+        for li, letter in enumerate(word):
+            chars.append({"c": letter, "bbox": (x, 0.0, x + width, 10.0)})
+            x += width
+            if wi < len(words) - 1 or li < len(word) - 1:
+                gap = word_gap if li == len(word) - 1 else letter_gap
+                chars.append({"c": " ", "bbox": (x, 0.0, x + gap, 10.0)})
+                x += gap
+    return chars
+
+
+def test_letter_spaced_line_is_read_as_words():
+    from cv_formatter.pdf_source import despace
+
+    assert despace(_spaced_chars("OCT 2021 À MAI 2022 - TOTAL ENERGIES"), 8) == "OCT 2021 À MAI 2022 - TOTAL ENERGIES"
+    assert despace(_spaced_chars("EXPÉRIENCES"), 13.6) == "EXPÉRIENCES"
+    normal = [{"c": c, "bbox": (i * 5.0, 0.0, i * 5.0 + 5, 10.0)} for i, c in enumerate("Chef de projet")]
+    assert despace(normal, 10) is None
+
+
+def test_letter_spaced_cv_is_not_flagged_as_invented(tmp_path: Path):
+    """CV Canva aux titres espacés (« M B A  M A R K E T I N G ») : les mots courts (MBA, OCT, MAI) n'existaient dans le
+    texte que lettre par lettre ; le diplôme et la période étaient retirés comme inventés et la pastille faussée."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    lines = [
+        "Omar ITRI - Product Owner, expériences en interface avec les directions métier",
+        "B U S I N E S S  A N A L Y S T",
+        "O C T  2 0 2 1  À  M A I  2 0 2 2  -  T O T A L  E N E R G I E S",
+        "2 0 1 9 - 2 0 2 1  I N S E E C  P A R I S  -  M B A  M A R K E T I N G  D I G I T A L",
+    ]
+    for i, line in enumerate(lines):
+        page.insert_text((40, 80 + 20 * i), line, fontsize=8)
+    pdf = tmp_path / "canva.pdf"
+    doc.save(pdf)
+    source = load_source(pdf)
+    cv = make_cv(formations=[{"diplome": "MBA MARKETING DIGITAL", "etablissement": "INSEEC PARIS", "lieu": None, "periode": "2019-2021", "details": None}])
+    cv.experiences = [cv.experiences[0].model_copy(update={
+        "poste": "BUSINESS ANALYST", "entreprise": "TOTAL ENERGIES", "client": None, "periode_texte": "OCT 2021 À MAI 2022",
+        "debut": "2021-10", "fin": "2022-05", "realisations": []})]
+    at_stake = {"MBA MARKETING DIGITAL", "OCT 2021 À MAI 2022", "TOTAL ENERGIES"}
+    checked, findings = verify(cv, source.reference_text, [], True, source.body_text("Omar", "ITRI", None))
+    assert not at_stake & {f.text for f in findings if f.action == "retiré"}
+    assert checked.formations[0].diplome == "MBA MARKETING DIGITAL" and checked.experiences[0].periode_texte == "OCT 2021 À MAI 2022"
+    assert checked.experiences[0].entreprise == "TOTAL ENERGIES"
+    _, findings = verify(cv, source.text, [], True)  # texte brut, lettre par lettre : c'était le défaut
+    assert {"MBA MARKETING DIGITAL", "OCT 2021 À MAI 2022"} <= {f.text for f in findings if f.action == "retiré"}
+
+
+def test_single_date_periods_do_not_lower_the_stated_years():
+    """« Octobre 2023 », « Mars 2019 » : début connu, durée inconnue. Chaque période comptait pour un mois et le CV qui
+    annonçait 13 ans affichait « 6 ans » ; les dates ne prouvant pas le total, le nombre annoncé est gardé, à confirmer."""
+    base = make_cv().experiences[0]
+    single = [base.model_copy(update={"periode_texte": t, "debut": d, "fin": d, "type": "mission"}) for t, d in (("Octobre 2023", "2023-10"), ("Mars 2019", "2019-03"))]
+    complete = base.model_copy(update={"periode_texte": "Février 2011 - Mars 2012", "debut": "2011-02", "fin": "2012-03", "type": "emploi"})
+    cv = make_cv(annees_experience={"valeur": 13, "citation": "13 Ans D'EXPERIENCES"})
+    cv.experiences = single + [complete]
+    label, origin, warning = contenu.experience_label(cv)
+    assert label == "13 ans d’expérience" and "non vérifiable" in origin and warning is not None and "à confirmer" in warning
+    cv.experiences = [complete]  # périodes complètes qui en justifient moins : toujours ramené
+    assert contenu.experience_label(cv)[0] == "2 ans d’expérience"
+    # Dates qui prouvent déjà au moins le nombre annoncé : cohérent, sans alerte, même si une période est incomplète.
+    cv = make_cv(annees_experience={"valeur": 2, "citation": "2 ans"})
+    cv.experiences = single + [complete]
+    label, origin, warning = contenu.experience_label(cv)
+    assert label == "2 ans d’expérience" and "cohérent" in origin and warning is None
+
+
+@pytest.mark.parametrize(
+    "text, debut, fin, shown",
+    [
+        ("09/2025 – Aujourd’hui", "2025-09", "present", "Septembre 2025 – Aujourd’hui"),
+        ("06/2022 – 04/2024", "2022-06", "2024-04", "Juin 2022 – Avril 2024"),
+        ("Aout 2022", "2022-08", "2022-08", "Août 2022"),
+        ("Janvier 2022 à 07/2022", "2022-01", "2022-07", "Janvier 2022 – Juillet 2022"),
+        ("Juin 2022 – Septembre 2024", "2022-06", "2024-09", "Juin 2022 – Septembre 2024"),
+        ("2ans", None, None, "2ans"),
+    ],
+)
+def test_periods_are_displayed_in_one_format(text: str, debut: str | None, fin: str | None, shown: str):
+    """Les périodes en chiffres (« 09/2025 ») et d'un seul mois restaient telles quelles, les autres en toutes lettres."""
+    exp = make_cv().experiences[0].model_copy(update={"periode_texte": text, "debut": debut, "fin": fin})
+    assert contenu.format_period(exp) == shown
+
+
+def test_units_and_misspelled_elisions_are_not_inventions():
+    """« 24/7 » traduit en « 24 h/24 et 7 j/7 » : la puce était retirée (« h », « j » introuvables). « Aujourd’hui » écrit
+    « Aujhourdh’ui » dans le CV : la période du poste actuel était retirée (« hui » introuvable)."""
+    source = SOURCE + "\nsupporting 24/7 high-availability distributed environments\nFev 2026-Aujhourdh’ui"
+    cv = make_cv()
+    bullet = "Environnements distribués à haute disponibilité 24 h/24 et 7 j/7"
+    cv.experiences[0] = cv.experiences[0].model_copy(update={"periode_texte": "Fev 2026-Aujourd’hui", "debut": "2026-02", "fin": "present"})
+    cv.experiences[0].realisations.append(bullet)
+    checked, findings = verify(cv, source, [], apply_removals=True)
+    assert [f for f in findings if f.action == "retiré"] == []
+    assert checked.experiences[0].periode_texte == "Fev 2026-Aujourd’hui" and bullet in checked.experiences[0].realisations
+    cv.experiences[0].realisations.append("Mission chez L’Oréal")  # nom élidé absent du CV : toujours retiré
+    checked, _ = verify(cv, source, [], apply_removals=True)
+    assert "Mission chez L’Oréal" not in checked.experiences[0].realisations
+
+
+def _red_face(image: Image.Image) -> Any:
+    """Faux détecteur de visage : le carré rouge pur dessiné dans les images de test."""
+    import numpy as np
+
+    from cv_formatter.visage import Face
+
+    pixels = np.asarray(image.convert("RGB")).astype(int)
+    ys, xs = np.nonzero((pixels[:, :, 0] > 230) & (pixels[:, :, 1] < 30) & (pixels[:, :, 2] < 30))
+    if len(xs) == 0:
+        return None
+    return Face(0.95, (float(xs.min()), float(ys.min()), float(xs.max() - xs.min() + 1), float(ys.max() - ys.min() + 1)))
+
+
+def test_badge_over_photo_gives_a_clean_circle(monkeypatch: pytest.MonkeyPatch):
+    """Photo en galet entamée par deux badges posés dessus (« 8 ans d'expérience », « Paris et périphérie ») : aucun cercle
+    ne contenait le visage avec les marges cheveux/menton, la forme d'origine était gardée avec deux encoches blanches."""
+    import numpy as np
+
+    from cv_formatter import pdf_source
+
+    image = Image.new("RGB", (911, 837), (120, 130, 140))
+    ImageDraw.Draw(image).rectangle((300, 135, 619, 549), fill=(255, 0, 0))
+    mask = Image.new("L", image.size, 0)
+    draw = ImageDraw.Draw(mask)
+    draw.ellipse((0, 0, 910, 836), fill=255)
+    draw.rounded_rectangle((650, 0, 910, 125), radius=40, fill=0)  # badge en haut à droite
+    draw.rounded_rectangle((0, 715, 300, 836), radius=40, fill=0)  # badge en bas à gauche
+    monkeypatch.setattr(pdf_source, "find_face", _red_face)
+    circle = pdf_source._inscribed_circle(image, mask)  # pyright: ignore[reportPrivateUsage]
+    assert circle is not None and circle.width == circle.height
+    pixels = np.asarray(circle)
+    assert pixels[0, 0].min() >= 250  # coin hors du cercle : blanc
+    ys, xs = np.indices(pixels.shape[:2])
+    r = circle.width / 2
+    disc = np.hypot(xs - r, ys - r) < 0.95 * r
+    assert (pixels[disc].min(axis=1) >= 250).sum() == 0  # aucune encoche blanche dans le cercle
+
+
+def _scanned_cv(tmp_path: Path) -> Path:
+    """CV scanné : une seule image couvre la page ; photo ronde sur un bandeau marine, veste presque de la même couleur."""
+    page_image = Image.new("RGB", (1240, 1754), "white")
+    draw = ImageDraw.Draw(page_image)
+    draw.rectangle((0, 0, 330, 1754), fill=(30, 40, 60))  # bandeau latéral marine
+    draw.ellipse((60, 60, 300, 300), fill=(225, 225, 230))  # photo ronde, fond clair
+    draw.pieslice((60, 60, 300, 300), 30, 150, fill=(32, 42, 62))  # veste sombre qui touche le bord du cercle
+    draw.rectangle((150, 110, 210, 190), fill=(255, 0, 0))  # « visage »
+    buf = io.BytesIO()
+    page_image.save(buf, "PNG")
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_image(page.rect, stream=buf.getvalue())
+    pdf = tmp_path / "scan.pdf"
+    doc.save(pdf)
+    return pdf
+
+
+def test_scanned_cv_photo_is_found(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """CV scanné : la photo fait partie de l'image de la page (écartée comme photo par sa taille) ; le rapport disait
+    « aucune photo dans le CV ». Elle est découpée autour du visage, ronde comme dans le CV, veste comprise."""
+    import numpy as np
+
+    from cv_formatter import pdf_source
+
+    monkeypatch.setattr(pdf_source, "find_face", _red_face)
+    source = load_source(_scanned_cv(tmp_path))
+    photos = [c for c in source.candidates if c.from_page]
+    assert len(photos) == 1 and photos[0].index == 1 and 0.7 < photos[0].fill_ratio < 0.85
+    pixels = np.asarray(photos[0].image)
+    assert pixels[0, 0].min() >= 250  # hors du cercle : blanc, pas marine
+    h, w = pixels.shape[:2]
+    assert pixels[int(h * 0.88), w // 2].max() < 80  # la veste n'a pas été blanchie
+
+
+def test_text_cv_without_photo_gets_no_page_candidate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from cv_formatter import pdf_source
+
+    monkeypatch.setattr(pdf_source, "find_face", _red_face)
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.draw_rect(pymupdf.Rect(40, 40, 160, 160), color=None, fill=(1, 0, 0))  # dessin vectoriel, pas une image de page
+    for i, line in enumerate(["Jean DUPONT — Chef de projet SI", "Expérience : ACME Conseil, 2020 - 2024", "Compétences : SAP, Power BI"]):
+        page.insert_text((200, 300 + 20 * i), line, fontsize=12)
+    pdf = tmp_path / "cv.pdf"
+    doc.save(pdf)
+    assert load_source(pdf).candidates == []
+
+
+def test_photo_choice_keeps_model_decision_unless_it_never_saw_the_scan():
+    from cv_formatter.__main__ import photo_choice
+    from cv_formatter.pdf_source import PhotoCandidate
+
+    image = Image.new("RGB", (100, 100))
+    logo = PhotoCandidate(1, 0, 12, image, 1.0)
+    scan = PhotoCandidate(1, 0, 0, image, 0.78, from_page=True)
+    assert photo_choice(1, [logo], 1) == 1  # choix du modèle
+    assert photo_choice(None, [logo], None) is None  # logo écarté par le modèle
+    assert photo_choice(None, [scan], None) == 1  # extraction antérieure : le modèle n'a pas vu la photo du scan
+    assert photo_choice(None, [scan], 1) is None  # le modèle l'a vue et l'a écartée
+
+
+def test_long_title_keeps_as_many_segments_as_fit(tmp_path: Path):
+    """Titre trop long pour l'en-tête : il était réduit à son premier segment (« AMOA ») même quand les deux ou trois
+    premiers tenaient."""
+    from cv_formatter.render_pptx import _title_prefixes  # pyright: ignore[reportPrivateUsage]
+
+    title = "AMOA – Product Owner – Business Analyst (AGILITE) – Incident Problem Change Manager (ITIL) – Experte fonctionnelle SERVICE NOW"
+    assert _title_prefixes(title)[0].endswith("(ITIL)") and _title_prefixes(title)[-1] == "AMOA"
+    result, prs = _render(tmp_path, make_cv(titre=title), source_pages=1)
+    note = next(n for n in result.notes if n.startswith("Titre raccourci"))
+    assert "Product Owner" in note and "Product Owner" in _all_text(prs)
+
+
+def test_glyph_missing_from_lexend_is_written_and_measured_in_arial(tmp_path: Path):
+    """« → » n'existe pas dans Lexend : PowerPoint le dessinait en Times New Roman, LibreOffice avançait de la largeur du
+    glyphe manquant et la flèche chevauchait le mot suivant (« Vesta →SAP » dans le PDF)."""
+    from cv_formatter import libreoffice
+    from cv_formatter.layout import FALLBACK_FONT, fallback_segments
+
+    assert fallback_segments("Vesta → SAP") == [("Vesta ", False), ("→", True), (" SAP", False)]
+    assert abs(text_width("→", "regular", 10) - 10.0) < 0.05  # 1 em, comme Arial et Liberation Sans
+    cv = make_cv()
+    cv.experiences[0].realisations = ["Migration Vesta → SAP S/4HANA (data cleansing)"]
+    _, prs = _render(tmp_path, cv, source_pages=1)
+    a = "{%s}" % XML_NS["a"]
+    arrows = [r for r in prs.slides[0].shapes.element.iter(a + "r") if r.findtext(a + "t") == "→"]
+    assert arrows and all(r.find(f"{a}rPr/{a}latin").get("typeface") == FALLBACK_FONT for r in arrows)
+    preparation = libreoffice.prepare(tmp_path / "cv.pptx", tmp_path / "copie.pptx")
+    assert not any("non calibrée" in reason for reason in preparation.skipped)

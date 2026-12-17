@@ -41,12 +41,14 @@ from .config import (
     emu_to_cm,
 )
 from .layout import (
+    FALLBACK_FONT,
     PT_PER_CM,
     Block,
     Para,
     Run,
     box_height,
     cap_center_offset,
+    fallback_segments,
     fits_one_line,
     line_count,
     para_height,
@@ -128,7 +130,7 @@ def text_of(el: Element) -> str:
     return "".join(t.text or "" for t in el.iter(q("a:t")))
 
 
-def _rpr(run: Run, tag: str = "a:rPr") -> Element:
+def _rpr(run: Run, tag: str = "a:rPr", face: str | None = None) -> Element:
     rpr = etree.Element(q(tag))
     rpr.set("lang", "fr-FR")
     rpr.set("sz", str(int(round(run.size * 100))))
@@ -137,7 +139,7 @@ def _rpr(run: Run, tag: str = "a:rPr") -> Element:
     rpr.set("dirty", "0")
     fill = etree.SubElement(rpr, q("a:solidFill"))
     etree.SubElement(fill, q("a:srgbClr"), val=run.color)
-    face = fonts.typeface(run.style)
+    face = face or fonts.typeface(run.style)
     for t in ("a:latin", "a:ea", "a:cs", "a:sym"):
         etree.SubElement(rpr, q(t), typeface=face)
     return rpr
@@ -163,9 +165,11 @@ def _paragraph(para: Para) -> Element:
         etree.SubElement(ppr, q("a:buNone"))
     runs = [r for r in para.runs if r.text]
     for run in runs:
-        r = etree.SubElement(p, q("a:r"))
-        r.append(_rpr(run))
-        etree.SubElement(r, q("a:t")).text = run.text
+        # Caractères absents de Lexend (« → ») dans un run Arial à part (cf. layout.FALLBACK_FONT).
+        for text, missing in fallback_segments(run.text, run.style):
+            r = etree.SubElement(p, q("a:r"))
+            r.append(_rpr(run, face=FALLBACK_FONT if missing else None))
+            etree.SubElement(r, q("a:t")).text = text
     p.append(_rpr(runs[-1] if runs else Run(""), "a:endParaRPr"))
     return p
 
@@ -378,11 +382,24 @@ def display_name(cv: CV) -> str:
     return " ".join(x for x in (first, last) if x) or "Consultant"
 
 
+TITLE_SEPARATORS = (" — ", " – ", " | ", "|", " - ", " / ")
+
+
 def _short_title(title: str) -> str:
-    for sep in (" — ", " – ", " | ", "|", " - ", " / "):
+    for sep in TITLE_SEPARATORS:
         if sep in title:
             return title.split(sep)[0].strip()
     return title
+
+
+def _title_prefixes(title: str) -> list[str]:
+    """Titre coupé à une séparation, du plus long au plus court (« A – B – C » : « A – B », puis « A ») : on garde
+    autant de segments que l'en-tête en accueille au lieu de passer directement au premier (« AMOA »)."""
+    for sep in TITLE_SEPARATORS:
+        if sep in title:
+            parts = [p.strip() for p in title.split(sep)]
+            return [sep.join(parts[:n]).strip() for n in range(len(parts) - 1, 0, -1) if parts[n - 1]]
+    return []
 
 
 def _place_identity(t: Template, name: str, title: str | None, label: str | None, has_photo: bool, notes: list[str]) -> None:
@@ -413,8 +430,8 @@ def _place_identity(t: Template, name: str, title: str | None, label: str | None
     name_sizes += [s for s in range(37, 21, -1) if name_lines(s) == 2 and s not in name_sizes]
     name_sizes += [s for s in range(26, 15, -1) if name_lines(s) == 3 and s not in name_sizes]
     titles: list[str | None] = [title] if title else [None]
-    if title and _short_title(title) != title:
-        titles.append(_short_title(title))
+    if title:
+        titles += [t for t in _title_prefixes(title) if t != title]
 
     def first_fit(title_choices: list[str | None]) -> list[Para] | None:
         for title_text in title_choices:

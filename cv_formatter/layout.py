@@ -62,10 +62,60 @@ def _font(style: str) -> pymupdf.Font:
     return pymupdf.Font(fontfile=str(fonts.font_file(style)))
 
 
+# Caractères absents de Lexend (« → ») : écrits en Arial dans le PPTX (cf. render_pptx._paragraph), pour que
+# PowerPoint, LibreOffice (Liberation Sans, mêmes métriques) et le modèle de mise en page les mesurent pareil.
+# Sans cela, PowerPoint les dessinait dans une police de secours (Times New Roman), LibreOffice avançait de la
+# largeur du glyphe manquant de Lexend et la flèche chevauchait le mot suivant.
+FALLBACK_FONT = "Arial"
+FALLBACK_FONT_FILES = (
+    "C:/Windows/Fonts/arial.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+    "/Library/Fonts/Arial.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+)
+
+
+@lru_cache(maxsize=1)
+def _fallback_font() -> pymupdf.Font | None:
+    for path in FALLBACK_FONT_FILES:
+        try:
+            return pymupdf.Font(fontfile=path)
+        except Exception:
+            continue
+    return None
+
+
+@lru_cache(maxsize=4096)
+def in_lexend(char: str, style: str = "regular") -> bool:
+    return char.isspace() or bool(_font(style).has_glyph(ord(char)))
+
+
+def fallback_segments(text: str, style: str = "regular") -> list[tuple[str, bool]]:
+    """Texte découpé en segments (texte, absent de Lexend), dans l'ordre."""
+    segments: list[tuple[str, bool]] = []
+    for char in text:
+        missing = not in_lexend(char, style)
+        if segments and segments[-1][1] == missing:
+            segments[-1] = (segments[-1][0] + char, missing)
+        else:
+            segments.append((char, missing))
+    return segments
+
+
 @lru_cache(maxsize=200_000)
 def text_width(text: str, style: str, size: float) -> float:
     """Largeur en points."""
-    return _font(style).text_length(text, fontsize=size)
+    if all(in_lexend(char, style) for char in text):
+        return _font(style).text_length(text, fontsize=size)
+    width = 0.0
+    for segment, missing in fallback_segments(text, style):
+        if not missing:
+            width += _font(style).text_length(segment, fontsize=size)
+        else:
+            fallback = _fallback_font()
+            width += fallback.text_length(segment, fontsize=size) if fallback else size * len(segment)  # 1 em à défaut
+    return width
 
 
 @dataclass

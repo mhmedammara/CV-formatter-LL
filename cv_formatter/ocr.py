@@ -64,16 +64,18 @@ async def _windows_ocr_async(png: bytes) -> str:
 
 @lru_cache(maxsize=1)
 def _tessdata() -> tuple[str, str] | None:
+    """Dossier des données Tesseract et langues à reconnaître : français et anglais quand les deux sont installés.
+    Les CV mêlent les deux (« KPI », « EasyVista », intitulés anglais) : sur un CV scanné réel, 5 alertes « à
+    vérifier » au lieu de 11 avec le français seul (même rendu à 300 dpi ; 400 ou 600 dpi n'apportent rien)."""
     candidates = [Path(os.environ["TESSDATA_PREFIX"])] if os.environ.get("TESSDATA_PREFIX") else []
     candidates += [d / "tessdata" for d in TESSERACT_DIRS]
     exe = shutil.which("tesseract")
     if exe:
         candidates.append(Path(exe).parent / "tessdata")
     for folder in candidates:
-        if (folder / "fra.traineddata").exists():
-            return str(folder), "fra"
-        if (folder / "eng.traineddata").exists():
-            return str(folder), "eng"
+        languages = [lang for lang in ("fra", "eng") if (folder / f"{lang}.traineddata").exists()]
+        if languages:
+            return str(folder), "+".join(languages)
     return None
 
 

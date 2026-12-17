@@ -476,10 +476,7 @@ def _clean_linkedin(value: str) -> str:
     return re.split(r"[?#]", value.strip(), maxsplit=1)[0]
 
 
-def _linkedin_display(value: str) -> str:
-    value = re.sub(r"^https?://", "", _clean_linkedin(value), flags=re.I)
-    value = re.sub(r"^www\.", "", value, flags=re.I)
-    return value.rstrip("/")
+LINKEDIN_LABEL = "LinkedIn"
 
 
 def _contact_url(name: str, value: str) -> str | None:
@@ -524,7 +521,8 @@ def _place_contacts(t: Template, values: dict[str, str | None]) -> None:
             remove(icon)
             continue
         if name == "linkedin":
-            value = _linkedin_display(value)
+            # Texte « LinkedIn », lien vers l'URL réelle posé sur la zone : une URL longue passait à la ligne en 7 pt.
+            value = LINKEDIN_LABEL
         _, _, _, h = get_geom(box)
         y = slots[slot] + shift
         slot += 1

@@ -745,7 +745,8 @@ def test_render_mission_titles_and_clean_linkedin(tmp_path: Path):
     cv.experiences[0].realisations = ["Mission Banque Exemple :", "Pilotage d'un portefeuille de 200 projets IT"]
     _, prs = _render(tmp_path, cv, source_pages=1)
     text = _all_text(prs)
-    assert "linkedin.com/in/jean-dupont" in text and "jobid" not in text
+    # Texte « LinkedIn », lien vers l'URL réelle (une URL longue passait à la ligne au milieu de l'identifiant).
+    assert "LinkedIn" in text and "linkedin.com/in" not in text and "jobid" not in text
     rels = [r.target_ref for r in prs.slides[0].part.rels.values() if r.is_external]
     assert "https://www.linkedin.com/in/jean-dupont" in rels
     a = "{%s}" % XML_NS["a"]
@@ -820,7 +821,7 @@ def test_contact_rows_are_aligned(tmp_path: Path):
     def rows(cv: CV) -> list[tuple[Shape, BaseShape]]:
         _, prs = _render(tmp_path, cv, source_pages=1)
         shapes = list(prs.slides[0].shapes)
-        values = {v for v in cv.contact.model_dump().values() if v}
+        values = {v for v in cv.contact.model_dump().values() if v} | ({"LinkedIn"} if cv.contact.linkedin else set())
         boxes = [sh for sh in shapes if isinstance(sh, Shape) and _has_text(sh) and sh.text_frame.text in values]
         icons = [sh for sh in shapes if not _has_text(sh) and sh.top < cm(6.5) and cm(13.8) < sh.left < cm(15)]
         pairs = [(box, min(icons, key=lambda i: abs(i.top + i.height / 2 - box.top - box.height / 2))) for box in boxes]
@@ -1075,6 +1076,45 @@ def test_photo_choice_keeps_model_decision_unless_it_never_saw_the_scan():
     assert photo_choice(None, [logo], None) is None  # logo écarté par le modèle
     assert photo_choice(None, [scan], None) == 1  # extraction antérieure : le modèle n'a pas vu la photo du scan
     assert photo_choice(None, [scan], 1) is None  # le modèle l'a vue et l'a écartée
+
+
+@pytest.mark.parametrize(
+    "prenom, nom, filename, header, expected",
+    [
+        ("Gassem", "Taoufik", "CV_Taoufik_Gassem_ServiceNow_ITSM.pdf", "GASSEM TAOUFIK  •  SERVICENOW ITSM", ("Taoufik", "Gassem")),
+        ("Nassima", "Ait Ouali", "CV_Nassima_Ait Ouali.pdf", "Ait Ouali Nassima", ("Nassima", "Ait Ouali")),  # déjà juste
+        ("Fernand Kouame", "Kouakou", "2026_CV_Dispo_Fernand_KOUAKOU.pdf", "KOUAKOU FERNAND KOUAME", ("Fernand Kouame", "Kouakou")),
+        ("Jean", "DUPONT", "CV_DUPONT_Jean.pdf", "DUPONT Jean", ("Jean", "DUPONT")),  # casse du CV : elle prime
+        ("Gassem", "Taoufik", "Profile.pdf", "GASSEM TAOUFIK", ("Gassem", "Taoufik")),  # nom de fichier muet
+    ],
+)
+def test_first_and_last_name_follow_the_file_name_when_the_cv_is_ambiguous(
+    prenom: str, nom: str, filename: str, header: str, expected: tuple[str, str]
+):
+    """« GASSEM TAOUFIK » : rien dans le CV ne dit lequel est le prénom ; le modèle avait pris le premier et le CV
+    anonyme portait « G. T. ». Les fichiers sont toujours nommés « Prénom Nom »."""
+    cv = make_cv(prenom=prenom, nom=nom)
+    note = contenu.name_order_from_filename(cv, filename, f"{header}\nChef de projet SI\n")
+    assert (cv.prenom, cv.nom) == expected
+    assert (note is not None) == (expected != (prenom, nom))
+
+
+def test_tesseract_reads_french_and_english(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """CV scanné lu par Tesseract (service en ligne) : le français seul lisait mal les termes anglais (« KPI »,
+    « EasyVista ») et le contrôle levait 11 alertes « à vérifier » sur un CV juste ; 5 avec « fra+eng »."""
+    from cv_formatter import ocr
+
+    for lang in ("fra", "eng"):
+        (tmp_path / f"{lang}.traineddata").write_bytes(b"x")
+    monkeypatch.setenv("TESSDATA_PREFIX", str(tmp_path))
+    ocr._tessdata.cache_clear()  # pyright: ignore[reportPrivateUsage]
+    try:
+        assert ocr._tessdata() == (str(tmp_path), "fra+eng")  # pyright: ignore[reportPrivateUsage]
+        (tmp_path / "eng.traineddata").unlink()
+        ocr._tessdata.cache_clear()  # pyright: ignore[reportPrivateUsage]
+        assert ocr._tessdata() == (str(tmp_path), "fra")  # pyright: ignore[reportPrivateUsage]
+    finally:
+        ocr._tessdata.cache_clear()  # pyright: ignore[reportPrivateUsage]
 
 
 def test_long_title_keeps_as_many_segments_as_fit(tmp_path: Path):

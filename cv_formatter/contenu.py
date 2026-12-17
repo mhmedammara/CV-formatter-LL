@@ -87,6 +87,42 @@ def tame_caps(text: str | None) -> str | None:
     return "".join(out)
 
 
+def _name_words(text: str | None) -> list[str]:
+    return re.findall(r"[a-z]+", strip_accents((text or "").lower()))
+
+
+def name_order_from_filename(cv: CV, filename: str, source_text: str) -> str | None:
+    """Remet prénom et nom dans l'ordre donné par le nom du fichier, toujours « Prénom Nom » chez Logiclever
+    (« 2026_CV_Dispo_Fernand_KOUAKOU.pdf »), quand le CV lui-même ne permet pas de les distinguer : écrits dans la
+    même casse (« GASSEM TAOUFIK », « Ait Ouali Nassima »), le premier n'est pas forcément le prénom et le modèle
+    peut les inverser. Avec la convention « Jean DUPONT » (nom seul en majuscules), la lecture du modèle est gardée.
+    Corrige `cv` sur place ; renvoie la note du rapport, ou None."""
+    first, last = _name_words(cv.prenom), _name_words(cv.nom)
+    stem = _name_words(re.sub(r"\.[A-Za-z0-9]+$", "", filename))
+    if not first or not last or first[0] not in stem or last[0] not in stem or stem.index(first[0]) < stem.index(last[0]):
+        return None
+
+    def written(word: str, line: str) -> str | None:
+        """Le mot tel qu'il est écrit dans la ligne (casse d'origine)."""
+        for token in re.findall(r"[^\W\d_]+", line):
+            if strip_accents(token.lower()) == word:
+                return token
+        return None
+
+    # Ligne qui porte les deux (l'en-tête), sinon leurs premières apparitions dans le CV.
+    pair = (written(first[0], source_text), written(last[0], source_text))
+    for line in source_text.splitlines():
+        a, b = written(first[0], line), written(last[0], line)
+        if a and b:
+            pair = (a, b)
+            break
+    if pair[0] and pair[1] and pair[0].isupper() != pair[1].isupper():
+        return None  # « DUPONT Jean » : la casse désigne le nom, le modèle l'a lu ainsi
+    cv.prenom, cv.nom = cv.nom, cv.prenom
+    return (f"Prénom et nom inversés d'après le nom du fichier (« {filename} », toujours « Prénom Nom ») : "
+            f"prénom {cv.prenom}, nom {cv.nom}")
+
+
 def clean_item(text: str, capitalize: bool = True) -> str:
     """Nettoyage purement typographique : espaces, puce parasite, ponctuation finale, majuscule.
 

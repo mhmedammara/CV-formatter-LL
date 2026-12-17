@@ -448,6 +448,9 @@ def run(args: argparse.Namespace, progress: Progress | None = None) -> int:
                 report.cross_check = "désactivée (--sans-controle)"
             else:
                 report.cross_check = "non effectuée (clé OpenAI absente)" if not has_key else "non effectuée"
+            name_note = contenu.name_order_from_filename(raw, job.path.name, source.text)
+            if name_note:
+                report.warnings.append(name_note)
             # L'employeur et le client doivent être nommés ailleurs que dans l'en-tête, les coordonnées ou
             # les pieds de page (un CV mis en forme par une ESN ne fait pas de l'ESN l'employeur).
             body = source.body_text(raw.prenom, raw.nom, raw.titre)

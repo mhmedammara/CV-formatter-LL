@@ -125,8 +125,10 @@ tant que le CV source n'a pas changé.
   l'ordre du texte. Normalisation : ligatures, accents LaTeX séparés (« Ing´enieur » → « Ingénieur »).
 - **Liens hypertextes** du PDF : récupèrent par exemple l'URL LinkedIn cachée derrière une icône.
 - **OCR** : une page avec moins de 40 caractères de texte mais des images est considérée comme scannée →
-  OCR intégré de Windows (français), Tesseract en secours. Le texte OCR est marqué « peu fiable » : les
-  contrôles signalent au lieu de retirer (une erreur d'OCR ne doit pas faire disparaître une information vraie).
+  OCR intégré de Windows (français), Tesseract en secours (français + anglais : les CV mêlent les deux ; sur un
+  CV scanné réel, 5 alertes « à vérifier » au lieu de 11 avec le français seul). Le texte OCR est marqué « peu
+  fiable » : les contrôles signalent au lieu de retirer (une erreur d'OCR ne doit pas faire disparaître une
+  information vraie).
 - **Lettres espacées** (titres Canva « E X P É R I E N C E S », dates « O C T  2 0 2 1 ») : chaque ligne est aussi
   relue sans l'espacement des lettres, d'après la position des caractères (entre deux mots, l'écart est plus large
   qu'entre deux lettres). Cette lecture s'ajoute au texte de référence des contrôles (3.3) ; le texte fourni au
@@ -157,6 +159,10 @@ tant que le CV source n'a pas changé.
 - **Exports LinkedIn** : `pdf_source.linkedin_roles` lit la structure entreprise → postes d'après les tailles de
   police (LinkedIn n'écrit le nom de l'entreprise qu'une fois au-dessus de tous ses postes) ; elle est fournie au
   modèle et sert de contrôle (cf. 3.3).
+- **Prénom et nom** (`contenu.name_order_from_filename`) : écrits dans la même casse dans le CV (« GASSEM
+  TAOUFIK », « Ait Ouali Nassima »), rien ne dit lequel est le prénom ; ils sont alors rangés d'après le nom du
+  fichier, toujours « Prénom Nom » chez Logiclever (« CV_Taoufik_Gassem.pdf »). La convention du CV (« Jean
+  DUPONT », nom seul en majuscules) prime ; une inversion est signalée dans le rapport.
 - `reasoning={"effort": "high"}`, `store=False` (pas de conservation côté OpenAI).
 - **Cache** : le résultat est enregistré dans `sortie/_donnees/<nom du fichier>.json` avec l'empreinte SHA-256
   du CV source ; il est ré-extrait si le CV change, avec `--forcer`, ou quand `EXTRACTION_VERSION` change
@@ -279,7 +285,8 @@ ne signale aucun débordement. C'est ce qui permet de garantir qu'un texte tient
 - Coordonnées : lignes absentes supprimées avec leur icône, les autres restent groupées et centrées sur
   l'emplacement du bloc ; icônes sur l'axe des icônes de section, centrées sur leur ligne ; police réduite pour
   tenir sur une ligne ; **e-mail et LinkedIn cliquables** (lien posé sur la zone, pour garder le texte noir non
-  souligné du modèle).
+  souligné du modèle). LinkedIn s'affiche « LinkedIn », le lien menant à l'URL réelle (une URL longue passait à
+  la ligne au milieu de l'identifiant).
 - Photo : détachée du bord de la feuille, alignée sur la marge du texte et sur le bas de la pastille ; sans
   photo, le nom s'aligne sur la marge du texte de la colonne gauche.
 

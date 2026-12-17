@@ -15,9 +15,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     CV_FORMATTER_DONNEES=/donnees \
     PORT=8080
 
-# LibreOffice : PPTX -> PDF et Word -> PDF ; Tesseract (français) : OCR des CV scannés.
-# Liberation Sans : métriques identiques à Arial, police des puces « • » du modèle (sans elle, LibreOffice
-# prend DejaVu Sans, plus haute, et décale les lignes à puce).
+# LibreOffice : PPTX -> PDF et Word -> PDF ; Tesseract (français, plus l'anglais fourni avec tesseract-ocr, lus
+# ensemble : cv_formatter/ocr.py) : OCR des CV scannés.
+# Liberation Sans : métriques identiques à Arial, police des puces « • » du modèle et des caractères absents de
+# Lexend comme « → » (sans elle, LibreOffice prend DejaVu Sans, plus haute, et décale les lignes à puce).
 RUN export DEBIAN_FRONTEND=noninteractive && apt-get update \
  && apt-get install -y --no-install-recommends \
         libreoffice-impress libreoffice-writer \

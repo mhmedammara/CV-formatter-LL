@@ -242,6 +242,25 @@ def _sans_accents(texte: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", texte.lower()) if not unicodedata.combining(c))
 
 
+# Lignes d'historique des lots terminés, par utilisateur : en mémoire, et dans auteurs/<empreinte>.resumes.json
+# pour survivre à l'arrêt de l'instance. Une page ou une recherche coûte ainsi une lecture au lieu de deux ou
+# trois par lot (≈ 50 à 100 ms chacune sur le bucket).
+_resumes_memoire: dict[str, dict[str, dict[str, Any]]] = {}
+
+
+def _resumes(auteur: str) -> dict[str, dict[str, Any]]:
+    if auteur not in _resumes_memoire:
+        _resumes_memoire[auteur] = lire_json(_index(auteur).with_suffix(".resumes.json")) or {}
+    return _resumes_memoire[auteur]
+
+
+def _expire(cree_le: str) -> bool:
+    """Lot effacé par la règle de cycle de vie du bucket (âge compté depuis sa création)."""
+    if not RETENTION_JOURS or not cree_le:
+        return False
+    return dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(cree_le) > dt.timedelta(days=RETENTION_JOURS)
+
+
 def lots_de(auteur: str, page: int = 1, par_page: int = 20, recherche: str = "") -> dict[str, Any]:
     """Une page de l'historique d'un utilisateur ; seuls les lots de la page sont lus. Avec `recherche`
     (prénom, nom, ou les deux dans n'importe quel ordre), tous ses lots sont parcourus et filtrés."""
@@ -250,18 +269,30 @@ def lots_de(auteur: str, page: int = 1, par_page: int = 20, recherche: str = "")
     trouves: list[dict[str, Any]] = []
     disparus: list[str] = []
 
+    resumes = _resumes(auteur)
+    nouveaux = False
+
     def vue(lot_id: str) -> dict[str, Any] | None:
-        try:
-            lot, etat = charger_avec_statut(lot_id)
-        except LotIntrouvable:  # supprimé par la règle de conservation
+        nonlocal nouveaux
+        ligne = resumes.get(lot_id)
+        if ligne is not None and _expire(ligne["cree_le"]):  # supprimé par la règle de conservation
             disparus.append(lot_id)
             return None
-        noms = consultants(lot)
-        if mots and not any(all(m in _sans_accents(n) for m in mots) for n in noms):
+        if ligne is None:
+            try:
+                lot, etat = charger_avec_statut(lot_id)
+            except LotIntrouvable:  # supprimé par la règle de conservation
+                disparus.append(lot_id)
+                return None
+            ligne = {"id": lot.id, "cree_le": lot.cree_le, "fichiers": len(lot.fichiers), "options": asdict(lot.options),
+                     "statut": etat.get("etat"), "consultants": consultants(lot),
+                     "archive": any(f["nom"].lower().endswith(".zip") for f in lot.fichiers)}
+            if ligne["statut"] in FIGES:  # plus rien n'y changera : gardé dans le résumé de l'utilisateur
+                resumes[lot_id] = ligne
+                nouveaux = True
+        if mots and not any(all(m in _sans_accents(n) for m in mots) for n in ligne["consultants"]):
             return None
-        return {"id": lot.id, "cree_le": lot.cree_le, "fichiers": len(lot.fichiers), "options": asdict(lot.options),
-                "statut": etat.get("etat"), "consultants": noms,
-                "archive": any(f["nom"].lower().endswith(".zip") for f in lot.fichiers)}
+        return ligne
 
     if mots:
         tous = [v for i in ids if (v := vue(i))]
@@ -275,4 +306,11 @@ def lots_de(auteur: str, page: int = 1, par_page: int = 20, recherche: str = "")
         total = len(ids) - len(disparus)
     if disparus:
         ecrire_json(_index(auteur), {"lots": [i for i in _ids_de(auteur) if i not in disparus]})
+        for lot_id in disparus:
+            nouveaux = resumes.pop(lot_id, None) is not None or nouveaux
+    if nouveaux:
+        try:
+            ecrire_json(_index(auteur).with_suffix(".resumes.json"), resumes)
+        except OSError:
+            pass
     return {"lots": trouves, "page": page, "pages": pages, "total": total}

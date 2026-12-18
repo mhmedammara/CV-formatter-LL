@@ -31,6 +31,7 @@ PDF = b"%PDF-1.4 fictif"
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(lots, "DONNEES", tmp_path)
+    monkeypatch.setattr(lots, "_resumes_memoire", {})
     lances: list[str] = []
     monkeypatch.setattr(lancement, "lancer", lances.append)
     c = TestClient(web_app.app)
@@ -114,6 +115,25 @@ def test_historique_noms_et_recherche(client: TestClient):
     assert cherche("itri") == [omar] and cherche("ITRI omar") == [omar]
     assert cherche("helene durand") == [anonyme] and cherche("hannon") == [en_cours]
     assert cherche("dupont") == []
+
+
+def test_historique_rapide_et_zip(client: TestClient):
+    """Recherche dans un lot .zip (noms de tous ses CV) ; un lot terminé est servi depuis le résumé de
+    l'utilisateur, sans relire le bucket (la recherche relisait 2 à 3 fichiers par lot à chaque frappe)."""
+    lot = _nouveau(client)
+    _deposer(client, lot, "equipe.zip")
+    client.post(f"/api/lots/{lot}/lancer", headers=MOI)
+    dossier = lots.dossier_lot(lot)
+    lots.ecrire_json(dossier / "sortie" / "nominatif" / "rapport.json",
+                     {"cv": [{"source": "a.pdf", "nom": "Omar ITRI"}, {"source": "b.pdf", "nom": "Jade HANNON"}]})
+    lots.ecrire_statut(lot, "termine")
+    lots._memoire.clear()
+    assert [l["id"] for l in client.get("/api/lots", params={"q": "hannon"}, headers=MOI).json()["lots"]] == [lot]
+    (dossier / "lot.json").unlink()  # plus rien à relire : la ligne vient du résumé
+    lots._memoire.clear()
+    lots._resumes_memoire.clear()
+    ligne = client.get("/api/lots", params={"q": "omar"}, headers=MOI).json()["lots"][0]
+    assert ligne["archive"] and ligne["consultants"] == ["Omar ITRI", "Jade HANNON"]
 
 
 def test_regles_de_depot(client: TestClient, monkeypatch: pytest.MonkeyPatch):

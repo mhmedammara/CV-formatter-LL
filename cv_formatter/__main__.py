@@ -459,6 +459,10 @@ def run(args: argparse.Namespace, progress: Progress | None = None) -> int:
             checked, findings = verify(raw, source.reference_text, source.links, apply_removals, body, source.linkedin_roles)
             report.findings = cross_findings + findings
             report.skipped_sections = list(checked.sections_non_reprises)
+            # Titres en capitales : la casse d'une marque est reprise du CV (« ServiceNow », pas « servicenow »).
+            checked.titre = contenu.tame_caps_like_source(checked.titre, source.text)
+            for exp in checked.experiences:
+                exp.poste = contenu.tame_caps_like_source(exp.poste, source.text)
 
             label, origin, years_warning = contenu.experience_label(checked, source.document_date)
             report.experience = f"« {label} » — {origin}" if label else origin

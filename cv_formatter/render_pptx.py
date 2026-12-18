@@ -51,6 +51,7 @@ from .layout import (
     fallback_segments,
     fits_one_line,
     line_count,
+    lines,
     para_height,
     scale,
     text_width,
@@ -416,12 +417,22 @@ def _place_identity(t: Template, name: str, title: str | None, label: str | None
     def build(name_size: float, title_size: float, title_text: str | None) -> list[Para]:
         paras = [Para([Run(name, "medium", name_size, BLACK)], line_spacing=0.9)]
         if title_text:
-            paras.append(Para([Run(title_text, "medium", title_size, BLUE)], space_before=4, line_spacing=1.0))
+            title_para = Para([Run(title_text, "medium", title_size, BLUE)], space_before=4, line_spacing=1.0)
+            found = lines(title_para, nw)
+            last = title_text[found[-1].start:found[-1].end]
+            tokens = title_text.split(" ")
+            last_tokens = last.split()
+            if len(found) > 1 and sum(any(c.isalnum() for c in w) for w in last_tokens) <= 1 and len(last_tokens) + 1 < len(tokens):
+                # Mot seul en dernière ligne (« … / Auto ⏎ IA », « … data ⏎ & process ») : il emmène le mot précédent.
+                cut = len(tokens) - len(last_tokens) - 1
+                glued = " ".join(tokens[:cut]) + " " + contenu.NBSP.join(tokens[cut:])
+                title_para = Para([Run(glued, "medium", title_size, BLUE)], space_before=4, line_spacing=1.0)
+            paras.append(title_para)
         return paras
 
     def name_lines(size: float) -> int | None:
         """Nombre de lignes du nom à cette taille, ou None si un mot ne tient pas sur une ligne."""
-        if not all(fits_one_line(w, "medium", size, nw) for w in name.split()):
+        if not all(fits_one_line(w, "medium", size, nw) for w in name.split(" ")):
             return None
         return line_count(Para([Run(name, "medium", size, BLACK)], line_spacing=0.9), nw)
 
@@ -592,7 +603,7 @@ def _right_column(t: Template, cv: CV, notes: list[str]) -> None:
     section_boxes = {"Certifications": t.placeholders.get("certifications"), "Formation": t.placeholders.get("formation")}
     builders: dict[str, Callable[[], list[Para]]] = {
         "expertise": lambda: contenu.bullet_paras(expertise),
-        "si": lambda: contenu.inline_para(si),
+        "si": lambda: contenu.inline_para(si, width=RIGHT_WIDTH),
         "langues": lambda: contenu.langues_paras(langues),
     }
 
@@ -620,6 +631,8 @@ def _right_column(t: Template, cv: CV, notes: list[str]) -> None:
             y += HEADER_TO_CONTENT
             for box, paras in comp:
                 scaled = scale(paras, factor)
+                if box is boxes.get("si"):  # outils insécables recalculés à la taille réduite
+                    scaled = scaled[:1] + [contenu.glue_items(p, RIGHT_WIDTH) for p in scaled[1:]]
                 h = box_height(scaled, RIGHT_WIDTH)
                 placements.append(_Placement(box, y, h, scaled))
                 y += h - 0.12  # blocs d'une même section rapprochés
@@ -650,7 +663,10 @@ def _right_column(t: Template, cv: CV, notes: list[str]) -> None:
             notes.append("Colonne de droite très chargée : vérifier le bas de la page 1")
             break
         key = max(excess, key=lambda e: e[0])[1]
-        dropped[key].insert(0, _item_label(items[key].pop()))
+        index = len(items[key]) - 1
+        if key == "formations":  # un diplôme (Master, ingénieur, DEUG…) passe après les formations courtes
+            index = next((i for i in range(len(formations) - 1, -1, -1) if not contenu.is_degree(formations[i])), index)
+        dropped[key].insert(0, _item_label(items[key].pop(index)))
 
     lost = [f"{RIGHT_NAMES[k]} : {', '.join(v)}" for k, v in dropped.items() if v]
     if lost:
@@ -841,13 +857,14 @@ def _split_experiences(cv: CV) -> tuple[list[Experience], list[Experience]]:
 def _build_flow(
     cv: CV,
     factor: float = 1.0,
-    condensed: frozenset[int] = frozenset(),
+    kept: dict[int, int] | None = None,
     projects: str = "full",
     volunteering: bool = True,
 ) -> tuple[list[Block | Header], bool]:
     """Flux de la colonne gauche : expériences, projets, puis bénévolat. Rien d'autre ne crée de page."""
     pro, benevolat = _split_experiences(cv)
-    flow: list[Block | Header] = [_scale_block(contenu.experience_block(exp, condensed=i in condensed), factor) for i, exp in enumerate(pro)]
+    kept = kept or {}
+    flow: list[Block | Header] = [_scale_block(contenu.experience_block(exp, keep=kept.get(i)), factor) for i, exp in enumerate(pro)]
     if cv.projets and projects != "none":
         flow.append(Header("Projets", "Expériences"))
         flow += [_scale_block(contenu.project_block(p, titles_only=projects == "titles"), factor) for p in cv.projets]
@@ -885,8 +902,8 @@ def _fit_left(cv: CV, limit: int | None, notes: list[str], fallback: bool = True
     has_exp = bool(pro or benevolat)
     extras = bool(cv.projets or benevolat)
 
-    def run(factor: float, condensed: frozenset[int] = frozenset(), projects: str = "full", volunteering: bool = True) -> list[Page]:
-        return _paginate(_build_flow(cv, factor, condensed, projects, volunteering)[0], has_exp)
+    def run(factor: float, kept: dict[int, int] | None = None, projects: str = "full", volunteering: bool = True) -> list[Page]:
+        return _paginate(_build_flow(cv, factor, kept, projects, volunteering)[0], has_exp)
 
     hidden: list[str] = []
     if limit is None:
@@ -923,7 +940,7 @@ def _fit_left(cv: CV, limit: int | None, notes: list[str], fallback: bool = True
             if len(pages) <= limit:
                 break
         mode, volunteering = "full", True
-        condensed: set[int] = set()
+        kept: dict[int, int] = {}  # expérience -> nombre de puces encore affichées
         if len(pages) > limit and benevolat:
             volunteering = False
             pages = run(factor, volunteering=False)
@@ -938,9 +955,15 @@ def _fit_left(cv: CV, limit: int | None, notes: list[str], fallback: bool = True
             for index in range(len(pro) - 1, 1, -1):
                 if not pro[index].realisations:
                     continue
-                condensed.add(index)
-                pages = run(factor, frozenset(condensed), mode, volunteering)
+                kept[index] = 0
+                pages = run(factor, kept, mode, volunteering)
                 if len(pages) <= limit:
+                    # Cette expérience garde autant de ses premières puces que la page le permet (au lieu d'aucune).
+                    for count in range(len(pro[index].realisations) - 1, 0, -1):
+                        trial = run(factor, {**kept, index: count}, mode, volunteering)
+                        if len(trial) <= limit:
+                            kept[index], pages = count, trial
+                            break
                     break
         if len(pages) > limit:
             if not fallback:  # essai pour éviter une page presque vide : sans succès, rien n'est masqué
@@ -949,18 +972,14 @@ def _fit_left(cv: CV, limit: int | None, notes: list[str], fallback: bool = True
             # continuent sur des pages de suite (cas des profils très expérimentés).
             notes.append(f"Trop d'expériences pour {limit} page(s) : pages de suite réservées aux expériences")
             return _fit_left(cv, None, notes)
-        if hidden or condensed:
-            # Ce qui a été masqué libère souvent plus de place que nécessaire : on reprend la plus grande taille
-            # qui tient encore, sans rien réafficher (comme la colonne de droite après un retrait).
-            for bigger in (1.0, 0.95, 0.9, 0.85):
-                if bigger <= factor:
-                    break
-                trial = run(bigger, frozenset(condensed), mode, volunteering)
-                if len(trial) <= limit:
-                    pages, factor = trial, bigger
-                    break
-        if condensed:
-            names = [" — ".join(x for x in (pro[i].poste, pro[i].entreprise) if x) for i in sorted(condensed)]
+        # La police reste à la taille qui a obligé à masquer : la place libérée sert aux puces, pas à grossir le texte.
+        if kept:
+            names = []
+            for i in sorted(kept):
+                name = " — ".join(x for x in (pro[i].poste, pro[i].entreprise) if x)
+                total = len(pro[i].realisations)
+                hidden_count = total - kept[i]
+                names.append(name if kept[i] == 0 else f"{name} ({hidden_count} puce{'s' if hidden_count > 1 else ''} sur {total}, les premières restent affichées)")
             hidden.append("réalisations de : " + " ; ".join(names))
         if factor < 1.0:
             notes.append(f"Expériences réduites à {int(factor * 100)} % pour tenir sur {limit} page(s)")
@@ -1058,7 +1077,11 @@ def render_cv(
     certifications = [c for c in cv.certifications if contenu.strip_accents(c.intitule.lower()).strip() not in diplomas]
     if len(certifications) != len(cv.certifications):
         cv = cv.model_copy(update={"certifications": certifications})
-    _place_identity(t, name or display_name(cv), title, experience_label, has_photo, notes)
+    shown_name = name or display_name(cv)
+    last_name = (cv.nom or "").strip().upper()
+    if " " in last_name and last_name in shown_name:  # « Nohaila EL ⏎ GHAZALI » : le nom de famille reste d'un bloc
+        shown_name = shown_name.replace(last_name, contenu.keep_together(last_name))
+    _place_identity(t, shown_name, title, experience_label, has_photo, notes)
     _place_contacts(t, contact)
     _right_column(t, cv, notes)
     # Une page par défaut ; des pages de suite (expériences uniquement) seulement si le CV

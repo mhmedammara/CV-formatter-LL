@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import re
 import unicodedata
 from typing import overload
 
 from .config import BLACK, BLUE, DARK_GREY, GREY, ORANGE
-from .layout import Block, Para, Run
+from .layout import Block, Para, Run, fits_one_line
 from .schema import CV, Certification, Experience, Formation, Langue, Projet
 
 Date = tuple[int, int | None]  # (année, mois éventuel)
@@ -85,6 +86,26 @@ def tame_caps(text: str | None) -> str | None:
             out.append(low[:1].upper() + low[1:] if first else low)
         first = False
     return "".join(out)
+
+
+_CAMEL = re.compile(r"\b[A-Za-z]*[a-z][A-Z][A-Za-z]*\b")  # ServiceNow, PowerBI, DataStage
+
+
+def tame_caps_like_source(text: str | None, source_text: str) -> str | None:
+    """tame_caps, puis chaque mot retrouve la casse que le CV lui donne ailleurs : un titre en capitales
+    « PRODUCT OWNER SERVICENOW » devient « Product owner ServiceNow », pas « … servicenow »."""
+    tamed = tame_caps(text)
+    if not tamed or tamed == text:
+        return tamed
+    forms: dict[str, str] = {}
+    for word in _CAMEL.findall(source_text):
+        forms.setdefault(word.lower(), word)
+    def restore(match: re.Match[str]) -> str:
+        word = match.group(0)
+        form = forms.get(word.lower())
+        return form if form and word in (word.lower(), word.capitalize()) else word
+
+    return re.sub(r"[A-Za-z]+", restore, tamed)
 
 
 def _name_words(text: str | None) -> list[str]:
@@ -381,9 +402,15 @@ TYPE_TAGS = {"alternance": "Alternance", "stage": "Stage", "freelance": "Freelan
 # Séparateur des éléments sur une ligne : espaces insécables avant le point, pour qu'une ligne coupée
 # finisse par « · » au lieu de commencer par lui.
 SEP = "\u00a0\u00a0·  "
+NBSP = "\u00a0"
 
 
-def experience_block(exp: Experience, condensed: bool = False) -> Block:
+def keep_together(text: str) -> str:
+    """Espaces insécables : le texte ne sera jamais coupé en fin de ligne (« 2019 - 2020 », « Power BI »)."""
+    return text.replace(" ", NBSP)
+
+
+def experience_block(exp: Experience, keep: int | None = None) -> Block:
     """Poste, puis « Employeur · Client : X · Lieu » (le client est toujours libellé : la relation
     employeur / client ne peut pas être mal lue), puis la période et les réalisations. L'environnement
     technique d'une expérience n'est pas affiché."""
@@ -414,7 +441,10 @@ def experience_block(exp: Experience, condensed: bool = False) -> Block:
 
     if exp.contexte:
         paras.append(Para([Run(clean_item(exp.contexte), "regular", BODY, DARK_GREY)], space_before=3, line_spacing=1.1))
-    for item in [] if condensed else exp.realisations:
+    shown = exp.realisations if keep is None else exp.realisations[:keep]
+    while keep is not None and shown and shown[-1].rstrip().endswith(":"):  # intitulé sans ses puces
+        shown = shown[:-1]
+    for item in shown:
         text = clean_item(item)
         if not text:
             continue
@@ -454,9 +484,21 @@ def bullet_paras(items: list[str], size: float = BODY) -> list[Para]:
     return [Para([Run(text, "regular", size, BLACK)], bullet="•", indent=0.35, line_spacing=1.1, space_before=1) for text in texts if text]
 
 
-def inline_para(items: list[str], size: float = BODY) -> list[Para]:
+def inline_para(items: list[str], size: float = BODY, width: float | None = None) -> list[Para]:
+    """Éléments sur une ligne, séparés par « · ». Avec `width` (cm), un élément qui tient sur une ligne n'est
+    jamais coupé (« Google Analytics ⏎ 4 ») : la ligne se coupe seulement après un « · »."""
     cleaned = [clean_item(i, False) for i in items if clean_item(i, False)]
-    return [Para([Run(SEP.join(cleaned), "regular", size, BLACK)], line_spacing=1.15, space_before=1)] if cleaned else []
+    paras = [Para([Run(SEP.join(cleaned), "regular", size, BLACK)], line_spacing=1.15, space_before=1)] if cleaned else []
+    return [glue_items(p, width) for p in paras] if width is not None else paras
+
+
+def glue_items(para: Para, width: float) -> Para:
+    """Rend insécable chaque élément d'une liste en ligne qui tient sur une ligne, à la taille du paragraphe
+    (à refaire après une réduction : un élément trop long à 10 pt peut tenir à 7,5 pt)."""
+    run = para.runs[0]
+    items = [i.replace(NBSP, " ") for i in run.text.split(SEP)]
+    glued = [keep_together(i) if fits_one_line(i + SEP.rstrip(), run.style, run.size, width) else i for i in items]
+    return dataclasses.replace(para, runs=[dataclasses.replace(run, text=SEP.join(glued))])
 
 
 def langues_paras(langues: list[Langue]) -> list[Para]:
@@ -481,13 +523,23 @@ def certification_paras(certifications: list[Certification]) -> list[Para]:
     return paras
 
 
+_DEGREE = re.compile(
+    r"\b(dipl[oô]mes?|master|mast[eè]re|msc|licence|bachelor|bsc|mba|doctorat|phd|ph\.d|ing[ée]nieure?|deug|deust|dut|"
+    r"bts|but|bac|baccalaur[ée]at|cpge|classe pr[ée]paratoire|grande [ée]cole|magist[eè]re|maîtrise|dess|dea)\b", re.I)
+
+
+def is_degree(formation: Formation) -> bool:
+    """Diplôme (Master, Licence, ingénieur, DEUG…) plutôt que formation courte ou cours d'éditeur."""
+    return bool(_DEGREE.search(formation.diplome))
+
+
 def formation_paras(formations: list[Formation], with_details: bool = True) -> list[Para]:
     paras: list[Para] = []
     for i, form in enumerate(formations):
         details = form.details if with_details else None
         paras.append(Para([Run(clean_item(tame_caps(form.diplome)), "semibold", BODY, BLACK)], line_spacing=1.05, space_before=0 if i == 0 else 5, keep_with_next=True))
         place = ", ".join(x.strip() for x in (form.etablissement, form.lieu) if x and x.strip())
-        meta = SEP.join(x for x in (place, form.periode.strip() if form.periode else "") if x)
+        meta = SEP.join(x for x in (place, keep_together(form.periode.strip()) if form.periode else "") if x)
         if meta:
             paras.append(Para([Run(meta, "regular", 9, GREY)], line_spacing=1.05, space_before=1, keep_with_next=bool(details)))
         if details:

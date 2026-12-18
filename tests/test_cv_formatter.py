@@ -1145,3 +1145,104 @@ def test_glyph_missing_from_lexend_is_written_and_measured_in_arial(tmp_path: Pa
     assert arrows and all(r.find(f"{a}rPr/{a}latin").get("typeface") == FALLBACK_FONT for r in arrows)
     preparation = libreoffice.prepare(tmp_path / "cv.pptx", tmp_path / "copie.pptx")
     assert not any("non calibrée" in reason for reason in preparation.skipped)
+
+
+# --- Audit du 18/12/2026 : coupures de ligne, titres, contenu masqué -------------------------------
+
+
+def _photo(tmp_path: Path) -> Path:
+    path = tmp_path / "photo.jpg"
+    Image.new("RGB", (200, 200), (180, 150, 130)).save(path)
+    return path
+
+
+def _identity_paragraphs(prs: PresentationFile, name_part: str) -> tuple[list[str], float]:
+    """Paragraphes et largeur (cm) de la zone du nom et du titre."""
+    for shape in prs.slides[0].shapes:
+        if _has_text(shape) and name_part in shape.text_frame.text.replace("\u00a0", " "):
+            return [p.text for p in shape.text_frame.paragraphs], shape.width / 360000
+    raise AssertionError(name_part)
+
+
+def test_tools_are_never_split_mid_name():
+    from cv_formatter.config import RIGHT_WIDTH
+    from cv_formatter.layout import lines
+
+    items = ["Méthodes agiles (Scrum, SAFe)", "N8n", "Kameleoon (A/B test)", "Content Square", "Google Analytics 4", "AEM by Adobe",
+             "Draw IO", "Magento", "Drupal", "Magélia", "Jira / Confluence", "Trello", "Notion", "Adobe experience manager", "Dam by Adobe"]
+    for factor in (1.0, 0.75):
+        para = scale(contenu.inline_para(items, width=RIGHT_WIDTH), factor)[0]
+        found = lines(para, RIGHT_WIDTH)
+        assert len(found) > 3
+        for line in found[:-1]:  # chaque ligne coupée finit par « · » : jamais au milieu d'un outil
+            assert para.text[line.start:line.end].rstrip(" \u00a0").endswith("·"), para.text[line.start:line.end]
+    long = "Lean/ 6 Sigma (8D, VSM, 5S, Kanban, amélioration continue, résolution de problèmes complexes)"
+    assert " " in contenu.inline_para([long, "SAP"], width=RIGHT_WIDTH)[0].text.split("·")[0]  # plus long qu'une ligne : sécable
+
+
+def test_formation_period_is_never_split():
+    from cv_formatter.schema import Formation
+
+    form = Formation(diplome="CPGE - MPSI", etablissement="Lycée du Parc des Loges", lieu="Évry, France", periode="2019 - 2020", details=None)
+    assert "2019\u00a0-\u00a02020" in contenu.formation_paras([form])[1].text
+
+
+def test_title_never_ends_with_a_lone_word(tmp_path: Path):
+    from cv_formatter.layout import lines
+
+    for title in ("Product Owner Front / Auto IA", "Senior Scrum Master / Coach Agile — certifié SAFe",
+                  "Consultante fonctionnelle ISU UTILITIES BILLING", "Consultant Senior SDM Business Analyst ServiceNow",
+                  "Business process owner / business analyst data & process"):
+        cv = make_cv(titre=title)
+        render_cv(cv, _photo(tmp_path), TEMPLATE_PATH, tmp_path / "cv.pptx", experience_label="7 ans d’expérience", contact=cv.contact.model_dump())
+        paras, width = _identity_paragraphs(Presentation(str(tmp_path / "cv.pptx")), "Jean DUPONT")
+        shown = paras[1]
+        assert shown.replace("\u00a0", " ") == contenu.tame_caps(title)
+        title_run = Presentation(str(tmp_path / "cv.pptx")).slides[0].shapes
+        size = next(p.runs[0].font.size.pt for sh in title_run if _has_text(sh) and "Jean DUPONT" in sh.text_frame.text
+                    for p in sh.text_frame.paragraphs[1:2])
+        found = lines(Para([Run(shown, "medium", size)]), width)
+        last = shown[found[-1].start:found[-1].end].strip()
+        assert len(found) == 1 or sum(any(c.isalnum() for c in w) for w in last.replace("\u00a0", " ").split()) >= 2, (title, shown)
+
+
+def test_compound_surname_stays_on_one_line(tmp_path: Path):
+    cv = make_cv(prenom="Nohaila", nom="EL GHAZALI")
+    render_cv(cv, _photo(tmp_path), TEMPLATE_PATH, tmp_path / "cv.pptx", experience_label=None, contact=cv.contact.model_dump())
+    paras, _ = _identity_paragraphs(Presentation(str(tmp_path / "cv.pptx")), "Nohaila")
+    assert paras[0] == "Nohaila EL\u00a0GHAZALI"
+
+
+def test_all_caps_title_keeps_brand_case():
+    source = "PROCESS OWNER | PRODUCT OWNER SERVICENOW ITSM\nAdministration de la plateforme ServiceNow"
+    assert contenu.tame_caps_like_source("PROCESS OWNER | PRODUCT OWNER SERVICENOW ITSM", source) == "Process owner | product owner ServiceNow ITSM"
+    assert contenu.tame_caps_like_source("Chef de projet", source) == "Chef de projet"
+
+
+def test_degree_is_kept_before_short_courses(tmp_path: Path):
+    from cv_formatter.schema import Formation
+
+    courses = [Formation(diplome=f"Cours de Genesys Framework 8.1 module avancé numéro {i}", etablissement="Genesys University",
+                         lieu=None, periode=str(2010 + i), details=None) for i in range(10)]
+    degree = Formation(diplome="Diplôme d'ingénieur en électronique", etablissement="École Polytechnique de Turin", lieu=None, periode="1998", details=None)
+    cv = make_cv(formations=courses + [degree])
+    _, prs = _render(tmp_path, cv, source_pages=3)
+    text = _all_text(prs).replace("\u00a0", " ")
+    assert "Diplôme d'ingénieur en électronique" in text
+    assert sum(c.diplome in text for c in courses) < len(courses)  # la place manquait bien : des cours ont été retirés
+
+
+def test_one_page_cv_hides_bullets_one_by_one_without_enlarging(tmp_path: Path):
+    cv = make_cv()
+    bullet = "Pilotage des chantiers de migration des données clients et coordination des équipes métier et IT sur le périmètre"
+    recent = [cv.experiences[0].model_copy(update={"type": "emploi", "client": None, "realisations": [f"{bullet} {i}" for i in range(7)]})
+              for _ in range(2)]
+    old = cv.experiences[0].model_copy(update={"type": "emploi", "client": None, "poste": "Business analyst", "periode_texte": "2015 - 2019",
+                                               "debut": "2015", "fin": "2019", "realisations": [f"{bullet} ancienne {i}" for i in range(15)]})
+    cv.experiences = recent + [old]
+    result, prs = _render(tmp_path, cv, source_pages=1)
+    assert result.pages == 1
+    note = next(n for n in result.notes if "réalisations de" in n)
+    assert "Business analyst — ACME Conseil (" in note and "puces sur 15, les premières restent affichées)" in note  # puces masquées une à une, pas toutes
+    assert f"{bullet} ancienne 0" in _all_text(prs).replace("\u00a0", " ")
+    assert not any("pour tenir" in n and "100 %" in n for n in result.notes)

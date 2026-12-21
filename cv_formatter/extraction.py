@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 # À incrémenter quand la consigne ou le schéma changent : les extractions enregistrées avec une version
 # antérieure sont refaites au lancement suivant (sauf JSON corrigé à la main ou --depuis-json).
-EXTRACTION_VERSION = 14
+EXTRACTION_VERSION = 15
 
 SYSTEM_PROMPT = """\
 Tu es l'assistant de l'équipe commerciale de Logiclever, une ESN française. Tu reçois le CV \
@@ -56,11 +56,17 @@ freelance, création d'entreprise). Employeur et client : voir la section dédi�
 - expertise : jusqu'à 8 domaines d'expertise exprimés avec des termes présents dans le CV. Une norme ou \nréglementation (RGPD, DSP2…) n'y va que si le CV la présente comme une compétence, pas si elle est seulement \ncitée dans une réalisation.
 - outils_si : jusqu'à 15 outils et technologies (logiciels, ERP, plateformes, langages…) que le CV \
 présente comme utilisés ou maîtrisés, y compris les méthodologies (Scrum, SAFe, cycle en V…) ; pas \nde normes ni de réglementations (elles vont dans expertise).
-- expertise et outils_si : recopie d'abord, dans l'ordre, les listes que le CV intitule « Compétences » ou \
-« Outils ». N'ajoute un élément venant d'une expérience que s'il y est écrit comme outil (ligne « Outils : » \
-ou équivalent). Un intitulé de poste, un titre de mission ou le verbe d'une puce (« à travers un métier de \
-Data Engineer ») n'est jamais une expertise ; une méthodologie citée seulement dans une puce (SAFe) n'est pas \
-un outil. Mieux vaut moins que le maximum.
+- expertise : étiquettes COURTES (2 à 5 mots, jamais une phrase) : d'abord les secteurs et domaines métier \
+des missions du consultant (ex. « Ferroviaire / Transport », « Maritime », « Traitement des eaux »), puis \
+ses domaines fonctionnels ou techniques majeurs (ex. « Architecture technico-fonctionnelle »). Si le CV \
+a une liste « Expertise » / « Domaines », recopie-la d'abord. Les phrases d'activité d'une liste de \
+compétences (« Rédaction des spécifications… », « Etude du besoin client… ») vont dans competences_detaillees, \
+pas dans expertise. Un intitulé de poste, un titre de mission ou le verbe d'une puce (« à travers un métier \
+de Data Engineer ») n'est jamais une expertise.
+- outils_si : recopie d'abord, dans l'ordre, les listes que le CV intitule « Outils » ou « Logiciels ». \
+N'ajoute un élément venant d'une expérience que s'il y est écrit comme outil (ligne « Outils : » ou \
+équivalent) ; une méthodologie citée seulement dans une puce (SAFe) n'est pas un outil. Place les langages \
+et technologies génériques avant les modules ou versions précises. Mieux vaut moins que le maximum.
 - Rubrique interne (« Investissement interne », « Vie de l'entreprise », « Contributions internes ») placée \
 sous une mission cliente : ce n'est pas une réalisation de cette mission. Dans realisations, écris son titre \
 recopié, terminé par « : », comme une ligne d'intitulé, puis ses puces à la suite (ex. « Investissement \

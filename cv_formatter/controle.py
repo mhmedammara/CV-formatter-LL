@@ -47,14 +47,15 @@ l'en-tête du CV (nom, titre du consultant), le logo, les coordonnées, une adre
 page ne prouve pas que la personne a travaillé pour cette organisation : réponds "absent". Si le CV \
 nomme l'organisation dans un autre rôle (un client présenté comme employeur, ou l'inverse), réponds \
 "inexact".
-Domaine d'expertise ou outil : confirme seulement si le CV le présente comme compétence ou outil du consultant \
-(liste de compétences, ligne « Outils »). Un mot présent seulement dans un intitulé de poste ou dans la phrase \
-d'une réalisation ne suffit pas : réponds "inexact".
+Outil : confirme seulement si le CV le présente comme outil du consultant (liste de compétences, ligne \
+« Outils »). Domaine d'expertise : confirme s'il est un secteur ou un domaine clairement visible dans les missions \
+ou les listes du CV. Un mot présent seulement dans un intitulé de poste ou dans la phrase d'une réalisation ne \
+suffit pas : réponds "inexact".
 Réponds pour chaque identifiant, sans en oublier, avec une explication courte quand ce n'est pas confirmé.
 """
 
 
-CONTROLE_VERSION = 10# à incrémenter quand la liste des affirmations change (invalide le cache)
+CONTROLE_VERSION = 11 # à incrémenter quand la liste des affirmations change (invalide le cache)
 
 
 @dataclass

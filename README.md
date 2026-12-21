@@ -40,8 +40,11 @@ sont supprimés (durée réglée au déploiement).
 **Historique** : chaque ligne nomme les consultants du lot (« Prénom NOM », même pour un lot anonyme : le vrai
 nom est noté à part, dans `lots/<id>/consultants.json`, jamais dans les livrables anonymes ; un `.zip` de
 plusieurs CV s'affiche « Archive .zip · N CV »). Le champ de recherche filtre tout l'historique par prénom et/ou
-nom, dans n'importe quel ordre, sans tenir compte des accents. Les lots anonymes antérieurs retrouvent le nom dans
-l'extraction en cache au premier affichage.
+nom, dans n'importe quel ordre, sans tenir compte des accents (CV d'un `.zip` compris). Les lots anonymes antérieurs
+retrouvent le nom dans l'extraction en cache au premier affichage. Les lignes des lots terminés, qui ne changent
+plus, sont gardées en mémoire et dans `auteurs/<empreinte>.resumes.json` : une page ou une recherche coûte une
+seule lecture du bucket au lieu de deux ou trois par lot, même après un démarrage à froid ; un lot plus vieux que la
+durée de conservation en est retiré sans être relu.
 
 Même programme que la version Windows ; le PDF y est produit par LibreOffice, calé sur le rendu de PowerPoint
 (voir [3.11](#311-rendu-pdf-sous-linux--calage-sur-powerpoint)). Déploiement, coût et administration :
@@ -153,7 +156,8 @@ tant que le CV source n'a pas changé.
   Les descriptions des champs font partie de la consigne (ex. : TOEIC → langues, pas certifications).
 - **Consigne** (`SYSTEM_PROMPT`) : ne rien inventer ni déduire ; reprendre le texte **mot pour mot** (seules
   corrections permises : fautes évidentes, accents cassés, casse, ponctuation) ; tout en français (traduction
-  fidèle si besoin, noms propres et outils conservés) ; le texte visible prime sur les liens ; classer
+  fidèle si besoin, noms propres et outils conservés) — mais un passage en anglais dans un CV français (programme
+  d'un Master « Intl. Purchasing and logistics ») est recopié tel quel, sans quoi le contrôle mot à mot le retirait ; le texte visible prime sur les liens ; classer
   rigoureusement alternances et stages ; ne jamais présenter un souhait (« je cherche… ») comme une compétence.
 - **Employeur et client** (section dédiée de la consigne) : l'employeur est l'organisation nommée dans le bloc de
   l'expérience (ou le titre de rubrique qui regroupe ses missions), jamais celle de l'en-tête, du titre, du logo,
@@ -162,6 +166,12 @@ tant que le CV source n'a pas changé.
   (« Client : B », « B (via A) », ligne client sous « A - poste »). Freelance : client = l'entreprise de la mission.
   Plusieurs missions non datées sous un même emploi : une seule entrée, clients listés, intitulés de mission en
   sous-titres ; un poste qui a ses propres dates reste une entrée séparée.
+- **Expertise et outils** : l'expertise est faite d'**étiquettes courtes** (2 à 5 mots, jamais une phrase) :
+  d'abord les secteurs et domaines métier des missions (« Ferroviaire / Transport », « Maritime »), puis les
+  domaines fonctionnels ou techniques majeurs ; une liste « Expertise » / « Domaines » du CV est recopiée d'abord,
+  et les phrases d'activité d'une liste de compétences vont dans `competences_detaillees`. Les outils reprennent
+  d'abord les listes « Outils » / « Logiciels » du CV, langages et technologies génériques avant les modules ou
+  versions précises.
 - **Exports LinkedIn** : `pdf_source.linkedin_roles` lit la structure entreprise → postes d'après les tailles de
   police (LinkedIn n'écrit le nom de l'entreprise qu'une fois au-dessus de tous ses postes) ; elle est fournie au
   modèle et sert de contrôle (cf. 3.3).
@@ -217,6 +227,9 @@ et répond pour chacune : `confirme`, `absent` ou `inexact`.
   et signalée — elle n'est jamais retirée.
 - **Photo** : si une photo a été retenue, sa vignette est jointe et le modèle dit s'il s'agit bien d'un visage
   (et non d'un logo ou d'un badge) — utilisé par le contrôle de la photo (3.7).
+- **Expertise** : confirmée si c'est un secteur ou un domaine clairement visible dans les missions ou les listes du
+  CV ; un **outil**, seulement si le CV le présente comme outil du consultant (liste de compétences, ligne
+  « Outils »). Un mot présent seulement dans un intitulé de poste ou une réalisation ne suffit pas.
 - Un projet entier contesté → seulement signalé.
 - Les identifiants renvoyés sont normalisés (le modèle les recopie parfois avec leurs crochets, « [E0] »).
 - Les verdicts sont mis en cache dans le JSON (empreinte des données + `CONTROLE_VERSION`).
@@ -283,10 +296,12 @@ ne signale aucun débordement. C'est ce qui permet de garantir qu'un texte tient
 - Listes en ligne (« SAP · Jira · … ») : espaces insécables avant le point, une ligne ne commence jamais par « · ».
 
 **En-tête.**
-- Nom « Prénom NOM » : sur une ligne de préférence (37 → 28 pt), sinon deux lignes (jusqu'à 22 pt), puis trois.
+- Nom « Prénom NOM » : sur une ligne de préférence (37 → 28 pt), sinon deux lignes (jusqu'à 22 pt), puis trois ;
+  un nom de famille composé (« EL GHAZALI ») n'est jamais coupé.
 - Titre du consultant ajouté sous le nom (le modèle n'a pas de champ titre) : ≤ 2 lignes ; s'il est trop long,
   coupé à un séparateur (« — », « | »…) en gardant le plus de segments possible (« A – B – C » → « A – B », puis
-  « A »), en dernier recours tronqué avec « … » visible.
+  « A »), en dernier recours tronqué avec « … » visible. Jamais un mot seul sur la dernière ligne : il emmène le
+  mot précédent.
 - Pastille d'expérience : élargie si besoin ; supprimée s'il n'y a rien de prouvé.
 - Coordonnées : lignes absentes supprimées avec leur icône, les autres restent groupées et centrées sur
   l'emplacement du bloc ; icônes sur l'axe des icônes de section, centrées sur leur ligne ; police réduite pour
@@ -299,7 +314,10 @@ ne signale aucun débordement. C'est ce qui permet de garantir qu'un texte tient
 **Colonne de droite** (Compétences → Certifications → Formation) : empilée selon la hauteur réelle du contenu.
 Elle reste **toujours sur la page 1** : police réduite jusqu'à 75 %, puis masquage des spécialités de
 formation, puis des derniers éléments des listes les plus longues (en gardant des minimums : 5 outils,
-2 certifications, 3 domaines d'expertise…). Tout ce qui est masqué est listé dans le rapport.
+2 certifications, 3 domaines d'expertise…) ; en Formation, les formations courtes partent avant les diplômes
+(Master, ingénieur, DEUG…). Tout ce qui est masqué est listé dans le rapport. Un outil de SI & OUTILS n'est jamais
+coupé entre deux lignes (« Google Analytics ⏎ 4 »), y compris après réduction de la police, et la période d'une
+formation (« 2016 – 2019 ») reste sur une ligne.
 Blocs, dans cet ordre et titrés en majuscules : EXPERTISE, SI & OUTILS (logiciels, plateformes, technologies et méthodologies), LANGUES ; une norme ou réglementation n'entre dans Expertise que si le CV la présente comme compétence (pas si elle est seulement citée dans une réalisation).
 Il n'y a plus de bloc Méthode (peu d'information dans la plupart des CV). Un bloc Expertise ou SI & outils de
 moins de 3 éléments n'est pas affiché (il mettrait en avant des détails).
@@ -311,8 +329,9 @@ gras. La ligne « Environnement » n'est plus affichée.
 **Colonne gauche** (expériences) et **règle d'une page** :
 - **Une page par défaut** si le CV d'origine tient sur une page : police réduite jusqu'à 80 %, puis bénévolat
   retiré, projets condensés puis retirés, puis puces masquées en partant des expériences les plus anciennes
-  (les deux plus récentes restent complètes). Ce qui est masqué libérant souvent plus de place que nécessaire,
-  la police est ensuite agrandie autant que la page le permet (comme pour la colonne de droite).
+  (les deux plus récentes restent complètes). Les puces sont masquées **une à une** : l'expérience concernée garde
+  autant de ses premières puces que la page le permet (le rapport indique « N puces sur M »). La police n'est pas
+  ré-agrandie ensuite : la place libérée sert aux puces.
 - **Pages de suite** uniquement si le CV d'origine fait plusieurs pages (ou s'il est impossible de tenir sur une
   page même condensé), et **seulement pour les expériences** — jamais pour les compétences ou la formation.
   Une dernière page remplie à moins de 30 % est évitée en condensant comme pour un CV d'une page (cas des
@@ -323,7 +342,8 @@ gras. La ligne « Environnement » n'est plus affichée.
 
 **Typographie** : nettoyage des puces (puce parasite, ponctuation finale, majuscule initiale sans toucher aux
 graphies de marque comme « spaCy » ou « eMI3 ») ; titres, postes et diplômes saisis en MAJUSCULES remis en casse
-normale en gardant les sigles (« CHEF DE PROJET SI JUNIOR » → « Chef de projet SI junior ») — jamais les noms
+normale en gardant les sigles (« CHEF DE PROJET SI JUNIOR » → « Chef de projet SI junior ») et la casse que le CV
+donne ailleurs aux marques (« PRODUCT OWNER SERVICENOW » → « Product owner ServiceNow ») — jamais les noms
 d'entreprise ; périodes en français (« Juin 2022 – Aujourd'hui », « 09/2025 » → « Septembre 2025 ») si le code
 les relit sans ambiguïté dans le texte du CV, sinon le texte du CV tel quel ; expériences triées de la plus
 récente à la plus ancienne ; une formation également rangée en certification n'est affichée qu'une fois.
@@ -469,9 +489,9 @@ d'un CV scanné retrouvés, contre 97 % ; conversion Word → PDF par LibreOffic
 ```json
 {
   "_meta": {"source": "...", "sha256": "...", "extracteur": "gpt-6-luna", "effort": "high",
-            "version_extraction": 8, "date": "...", "empreinte": "...", "tokens_entree": 9000, "tokens_sortie": 4000},
+            "version_extraction": 15, "date": "...", "empreinte": "...", "tokens_entree": 9000, "tokens_sortie": 4000},
   "cv": { "prenom": "...", "nom": "...", "titre": "...", "contact": {"...": "..."}, "experiences": ["..."] },
-  "controle": {"version": 8, "empreinte": "...", "modele": "gpt-6-luna", "verdicts": ["..."]}
+  "controle": {"version": 11, "empreinte": "...", "modele": "gpt-6-luna", "verdicts": ["..."]}
 }
 ```
 
@@ -603,7 +623,7 @@ Le projet a été développé avec Claude Code, par étapes, chaque étape étan
     300 Mio de mémoire, d'où un job à 1 vCPU / 2 Gio.
 
 **Tests automatiques** (données fictives, aucun vrai CV) : `python -m pytest -q` après
-`pip install -r requirements-cloud.txt -r requirements-dev.txt` (95 tests, dont 2 réservés à l'image Linux).
+`pip install -r requirements-cloud.txt -r requirements-dev.txt` (134 tests, dont 2 réservés à l'image Linux).
 Ils couvrent le contrôle anti-invention (inventions retirées, vraies
 informations gardées malgré les tolérances), l'application des verdicts (y compris identifiants entre
 crochets), les années d'expérience, les décisions sur la photo, la détection de visage, la typographie, la mesure

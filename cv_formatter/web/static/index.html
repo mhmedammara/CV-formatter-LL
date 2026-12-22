@@ -158,9 +158,9 @@ footer { max-width: 1040px; margin: 0 auto; padding: 0 20px 30px; color: var(--g
     <div class="carte">
       <div class="depot" id="depot" tabindex="0" role="button" aria-label="Choisir des CV">
         <strong>Déposez les CV ici</strong>
-        <small>PDF, Word, images ou .zip d'un dossier Google Drive — ou cliquez pour parcourir</small>
+        <small>PDF, Word, PowerPoint, images ou .zip d'un dossier Google Drive — ou cliquez pour parcourir</small>
         <input type="file" id="choix-fichiers" multiple class="cache"
-               accept=".pdf,.docx,.doc,.odt,.rtf,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp,.zip">
+               accept=".pdf,.docx,.doc,.odt,.rtf,.pptx,.ppt,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp,.zip">
       </div>
       <ul class="fichiers" id="liste-fichiers"></ul>
 
@@ -382,6 +382,8 @@ function afficherResultats(vue) {
   const lien = (chemin, apercu) => `/api/lots/${vue.id}/resultats/${chemin.split("/").map(encodeURIComponent).join("/")}${apercu ? "?apercu=1" : ""}`;
   let html = `<div class="carte"><div class="ligne-titre"><h2>Résultats</h2>${vue.zip ? `<a class="bouton principal" href="${lien("resultats.zip")}">Tout télécharger (.zip)</a>` : ""}</div>
     <div class="alerte info">Relisez les points « à vérifier » avant tout envoi à un client.</div>`;
+  const ignores = vue.rapports[versions[0]].ignores || [];  // les mêmes d'une version à l'autre
+  if (ignores.length) html += `<div class="alerte attention">Fichiers non traités : ${ignores.map(esc).join(", ")}</div>`;
   for (const v of versions) {
     const rapport = vue.rapports[v];
     if (versions.length > 1) html += `<h2 style="margin-top:18px">${VERSIONS[v]}</h2>`;

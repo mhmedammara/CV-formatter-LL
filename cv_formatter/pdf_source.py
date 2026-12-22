@@ -25,8 +25,9 @@ from .visage import find_face
 
 PDF_SUFFIXES = {".pdf"}
 OFFICE_SUFFIXES = {".docx", ".doc", ".odt", ".rtf"}
+POWERPOINT_SUFFIXES = {".pptx", ".ppt"}
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
-SUPPORTED_SUFFIXES = PDF_SUFFIXES | OFFICE_SUFFIXES | IMAGE_SUFFIXES
+SUPPORTED_SUFFIXES = PDF_SUFFIXES | OFFICE_SUFFIXES | POWERPOINT_SUFFIXES | IMAGE_SUFFIXES
 
 _SPACING_ACCENTS = {"´": "́", "`": "̀", "ˆ": "̂", "¨": "̈", "˜": "̃"}
 
@@ -215,6 +216,13 @@ def _office_to_pdf(path: Path) -> bytes:
             produced = Path(tmp) / (path.stem + ".pdf")
             if produced.exists():
                 return produced.read_bytes()
+        if path.suffix.lower() in POWERPOINT_SUFFIXES:  # secours : PowerPoint via COM
+            from .export_pdf import powerpoint_to_pdf
+
+            try:
+                return powerpoint_to_pdf(path, Path(tmp) / "converted.pdf").read_bytes()
+            except Exception as exc:
+                raise RuntimeError(f"Impossible de convertir {path.name} en PDF (LibreOffice/PowerPoint) : {exc}") from exc
         try:  # secours : Word via COM
             import pythoncom
 
@@ -241,7 +249,7 @@ def _to_pdf_bytes(path: Path) -> bytes:
     if suffix in IMAGE_SUFFIXES:
         with pymupdf.open(str(path)) as image_doc:
             return image_doc.convert_to_pdf()
-    if suffix in OFFICE_SUFFIXES:
+    if suffix in OFFICE_SUFFIXES | POWERPOINT_SUFFIXES:
         return _office_to_pdf(path)
     raise ValueError(f"Format non pris en charge : {path.suffix}")
 

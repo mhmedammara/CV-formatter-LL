@@ -6,7 +6,7 @@ Google Logiclever, dépose les CV et télécharge les PDF et PowerPoint. Rien à
 ## Ce que voit l'utilisateur
 
 1. Ouvrir l'adresse du service (affichée à la fin du déploiement) ; connexion Google, comptes **@logiclever.com** uniquement.
-2. **Déposer les CV** dans la zone (PDF, Word, images, ou le `.zip` d'un dossier Google Drive) ; choisir la version
+2. **Déposer les CV** dans la zone (PDF, Word, PowerPoint, images, ou le `.zip` d'un dossier Google Drive) ; choisir la version
    **nominative**, **anonyme** ou **les deux**, et au besoin « Retirer les coordonnées ».
 3. **Lancer** : l'avancement s'affiche (lecture, extraction, contre-vérification, mise en page, PDF). On peut fermer
    la page : le traitement continue et le lot reste dans l'**Historique**.

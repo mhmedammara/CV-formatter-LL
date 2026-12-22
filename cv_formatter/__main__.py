@@ -24,7 +24,8 @@ from .config import DATA_DIR, DEFAULT_EFFORT, DEFAULT_MODEL, DEFAULT_OUTPUT_DIR,
 from .controle import CONTROLE_VERSION, apply_verdicts, fingerprint, fingerprint_data, photo_verdict, run_cross_check, verdicts_from_json, verdicts_to_json
 from .export_pdf import embed_fonts, export_pdfs
 from .extraction import EXTRACTION_VERSION, api_key_available, extract_cv, make_client, message_erreur_api
-from .pdf_source import SUPPORTED_SUFFIXES, PhotoCandidate, SourceDocument, load_source, save_photo, square_photo
+from .pdf_source import POWERPOINT_SUFFIXES, SUPPORTED_SUFFIXES, PhotoCandidate, SourceDocument, load_source, save_photo, square_photo
+from .powerpoint import remarques as powerpoint_remarks
 from .rapport import CVReport, write_report, write_report_json
 from .render_pptx import display_name, render_cv
 from .schema import CV
@@ -55,7 +56,7 @@ class Job:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m cv_formatter",
-        description="Met des CV (PDF, Word, images) au format Logiclever (PPTX + PDF), sans rien inventer.",
+        description="Met des CV (PDF, Word, PowerPoint, images) au format Logiclever (PPTX + PDF), sans rien inventer.",
     )
     parser.add_argument("entrees", nargs="*", type=Path, help="Dossiers, fichiers ou .zip (défaut : le dossier Input du projet)")
     parser.add_argument("--sortie", type=Path, default=DEFAULT_OUTPUT_DIR, help="Dossier de sortie (défaut : ./sortie)")
@@ -90,29 +91,49 @@ ZIP_MAX_FILES = 200
 ZIP_MAX_BYTES = 400 * 1024 * 1024  # décompressé : une archive piégée ne doit pas remplir le disque (en mémoire sur Cloud Run)
 
 
-def _unzip(archive_path: Path, output: Path) -> list[Path]:
-    """Extrait les CV d'une archive (export Google Drive), et seulement eux, dans des limites raisonnables."""
+def drop_powerpoint_twins(files: list[Path]) -> tuple[list[Path], list[Path]]:
+    """« CV.pptx » rangé à côté de « CV.pdf » (ou .docx) : le même CV sous deux formats, le PowerPoint est écarté.
+    Renvoie (fichiers gardés, PowerPoint écartés)."""
+    others = {f.with_suffix("") for f in files if f.suffix.lower() not in POWERPOINT_SUFFIXES}
+    twins = [f for f in files if f.suffix.lower() in POWERPOINT_SUFFIXES and f.with_suffix("") in others]
+    return [f for f in files if f not in twins], twins
+
+
+TWIN_REASON = "même CV déjà lu dans un autre format"
+
+
+def _unzip(archive_path: Path, output: Path, ignored: list[str] | None = None) -> list[Path]:
+    """Extrait les CV d'une archive (export Google Drive), et seulement eux, dans des limites raisonnables.
+    Les autres fichiers sont signalés dans `ignored` (sauf fichiers cachés ou du système)."""
     target = output / "_entree_zip" / archive_path.stem
     with zipfile.ZipFile(archive_path) as archive:
-        members = [
+        visible = [
             m for m in archive.infolist()
-            if not m.is_dir() and Path(m.filename).suffix.lower() in SUPPORTED_SUFFIXES
+            if not m.is_dir() and Path(m.filename).name.lower() not in {"thumbs.db", "desktop.ini"}
             and not any(part.startswith((".", "__MACOSX", "~$")) for part in Path(m.filename).parts)
         ]
+        members = [m for m in visible if Path(m.filename).suffix.lower() in SUPPORTED_SUFFIXES]
         if len(members) > ZIP_MAX_FILES or sum(m.file_size for m in members) > ZIP_MAX_BYTES:
             raise ValueError(f"archive {archive_path.name} trop volumineuse (plus de {ZIP_MAX_FILES} fichiers ou de {ZIP_MAX_BYTES // 2**20} Mo)")
         for member in members:
             archive.extract(member, target)  # chemins absolus et « .. » neutralisés par zipfile
-    return sorted(p for p in target.rglob("*") if p.is_file() and p.suffix.lower() in SUPPORTED_SUFFIXES)
+    files, twins = drop_powerpoint_twins(
+        sorted(p for p in target.rglob("*") if p.is_file() and p.suffix.lower() in SUPPORTED_SUFFIXES))
+    if ignored is not None:
+        ignored += [f"{Path(m.filename).name} (format non pris en charge)" for m in visible if m not in members]
+        ignored += [f"{t.name} ({TWIN_REASON})" for t in twins]
+    return files
 
 
-def collect_files(inputs: list[Path], output: Path, problems: list[CVReport] | None = None) -> list[Path]:
-    """CV à traiter. Une archive illisible ou trop volumineuse est ignorée et signalée dans `problems`."""
+def collect_files(inputs: list[Path], output: Path, problems: list[CVReport] | None = None,
+                  ignored: list[str] | None = None) -> list[Path]:
+    """CV à traiter. Une archive illisible ou trop volumineuse est ignorée et signalée dans `problems` ; un fichier
+    laissé de côté (format non lu, doublon) l'est dans `ignored`."""
     files: list[Path] = []
 
     def unzip(archive: Path) -> list[Path]:
         try:
-            return _unzip(archive, output)
+            return _unzip(archive, output, ignored)
         except (ValueError, OSError, zipfile.BadZipFile) as exc:
             print(f"  ! Archive ignorée : {archive.name} ({exc})")
             if problems is not None:
@@ -121,7 +142,11 @@ def collect_files(inputs: list[Path], output: Path, problems: list[CVReport] | N
 
     for item in inputs:
         if item.is_dir():
-            files += sorted(p for p in item.rglob("*") if p.suffix.lower() in SUPPORTED_SUFFIXES and not p.name.startswith("~$"))
+            found, twins = drop_powerpoint_twins(
+                sorted(p for p in item.rglob("*") if p.suffix.lower() in SUPPORTED_SUFFIXES and not p.name.startswith("~$")))
+            files += found
+            if ignored is not None:
+                ignored += [f"{t.name} ({TWIN_REASON})" for t in twins]
             for archive in sorted(item.rglob("*.zip")):  # export Google Drive déposé tel quel
                 files += unzip(archive)
         elif item.suffix.lower() == ".zip" and item.exists():
@@ -282,14 +307,17 @@ def run(args: argparse.Namespace, progress: Progress | None = None) -> int:
 
     inputs = args.entrees or [default_input()]
     problems: list[CVReport] = []  # archives ignorées, signalées dans le rapport
-    files = collect_files(inputs, output, problems)
+    ignored: list[str] = []  # fichiers laissés de côté, listés dans le rapport
+    files = collect_files(inputs, output, problems, ignored)
+    for name in ignored:
+        print(f"  ! Ignoré : {name}")
     if not files:
-        print("Aucun CV (PDF, DOCX, image ou .zip) trouvé dans :", ", ".join(str(i) for i in inputs))
+        print("Aucun CV (PDF, Word, PowerPoint, image ou .zip) trouvé dans :", ", ".join(str(i) for i in inputs))
         if not args.entrees:
             print(f"Déposez les CV à traiter dans le dossier {INPUT_DIR} puis relancez.")
         if problems:
-            write_report(problems, output / "rapport.md", "aucun CV traité")
-            write_report_json(problems, output / "rapport.json", "aucun CV traité")
+            write_report(problems, output / "rapport.md", "aucun CV traité", ignored)
+            write_report_json(problems, output / "rapport.json", "aucun CV traité", ignored)
             return 1
         return 2
 
@@ -323,6 +351,8 @@ def run(args: argparse.Namespace, progress: Progress | None = None) -> int:
                 + (" et corrigée à la main" if json_edited(job.stored) else "")
                 + " : relancer avec --forcer pour appliquer les dernières règles (les corrections manuelles seraient perdues)."
             )
+        if job.path.suffix.lower() in POWERPOINT_SUFFIXES:
+            job.report.warnings += powerpoint_remarks(job.path, job.source.text)
         if job.source.ocr_pages:
             job.report.warnings.append(
                 f"Pages {job.source.ocr_pages} scannées, lues par {job.source.ocr_engine or 'aucun moteur OCR'} : "
@@ -581,8 +611,8 @@ def run(args: argparse.Namespace, progress: Progress | None = None) -> int:
         f" · anonymisation : {'oui' if args.anonymiser else 'non'} · le détail par CV figure ci-dessous"
     )
     reports = [j.report for j in jobs] + problems
-    report_path = write_report(reports, output / "rapport.md", settings)
-    write_report_json(reports, output / "rapport.json", settings)
+    report_path = write_report(reports, output / "rapport.md", settings, ignored)
+    write_report_json(reports, output / "rapport.json", settings, ignored)
     if args.consultants:
         # Hors des livrables : un CV anonyme et son rapport ne portent que des initiales.
         args.consultants.parent.mkdir(parents=True, exist_ok=True)

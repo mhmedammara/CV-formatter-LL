@@ -54,7 +54,7 @@ def _line(f: Finding) -> str:
     return f"- **{f.label}** : « {text} »{new} — {f.reason}"
 
 
-def write_report(reports: list[CVReport], target: Path, settings: str) -> Path:
+def write_report(reports: list[CVReport], target: Path, settings: str, ignored: list[str] | None = None) -> Path:
     ok = [r for r in reports if not r.error]
     lines = [
         "# Rapport — mise au format Logiclever",
@@ -65,6 +65,8 @@ def write_report(reports: list[CVReport], target: Path, settings: str) -> Path:
         "Relisez en priorité les sections « À vérifier » avant tout envoi à un client.",
         "",
     ]
+    if ignored:
+        lines += ["## Fichiers non traités", "", *(f"- {name}" for name in ignored), ""]
     for r in reports:
         lines.append(f"## {r.name or r.source}")
         lines.append("")
@@ -114,7 +116,7 @@ def _finding(f: Finding) -> dict[str, str]:
     return entry | {"remplacement": f.remplacement} if f.remplacement else entry
 
 
-def write_report_json(reports: list[CVReport], target: Path, settings: str) -> Path:
+def write_report_json(reports: list[CVReport], target: Path, settings: str, ignored: list[str] | None = None) -> Path:
     """Même contenu que rapport.md, structuré pour la page web (chemins relatifs au dossier du rapport)."""
 
     def rel(path: Path | None) -> str | None:
@@ -145,6 +147,6 @@ def write_report_json(reports: list[CVReport], target: Path, settings: str) -> P
             "corriges": [_finding(f) for f in r.corrected],
             "a_verifier": [_finding(f) for f in r.to_check],
         })
-    data = {"genere_le": dt.datetime.now().isoformat(timespec="seconds"), "parametres": settings, "cv": entries}
+    data = {"genere_le": dt.datetime.now().isoformat(timespec="seconds"), "parametres": settings, "cv": entries, "ignores": ignored or []}
     target.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     return target

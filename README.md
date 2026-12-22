@@ -1,6 +1,6 @@
 # CV Formatter Logiclever
 
-Outil qui transforme les CV de consultants (PDF, Word, images scannées) en **CV au format Logiclever** :
+Outil qui transforme les CV de consultants (PDF, Word, PowerPoint, images scannées) en **CV au format Logiclever** :
 un **PowerPoint modifiable** et un **PDF prêt à envoyer** par consultant, photo comprise quand le CV en contient une.
 
 > **Règle d'or : l'outil n'invente rien.** Chaque information affichée vient du CV d'origine et a été
@@ -32,7 +32,7 @@ les choix qui ont été faits, et la logique suivie à chaque étape, pour pouvo
 ### Version en ligne (Google Cloud Run)
 
 Rien à installer : on ouvre l'adresse du service, on se connecte avec son compte Google **@logiclever.com**, on
-dépose les CV (PDF, Word, images ou `.zip` d'un dossier Drive), on choisit la version nominative, anonyme ou les
+dépose les CV (PDF, Word, PowerPoint, images ou `.zip` d'un dossier Drive), on choisit la version nominative, anonyme ou les
 deux, puis on télécharge chaque PDF et PowerPoint (et le CV d'origine, même extrait d'un `.zip`), ou tout le lot
 en `.zip`, avec le détail du contrôle affiché pour chaque CV. Les lots restent dans l'historique 30 jours puis
 sont supprimés (durée réglée au déploiement).
@@ -62,7 +62,7 @@ PowerPoint (ou, à défaut, LibreOffice) doit être installé pour produire les 
 
 ### Au quotidien
 
-1. Déposer les CV (PDF, Word, images, exports LinkedIn « Enregistrer au format PDF », ou un `.zip` Google
+1. Déposer les CV (PDF, Word, PowerPoint, images, exports LinkedIn « Enregistrer au format PDF », ou un `.zip` Google
    Drive) dans le dossier **`Input`** du projet (créé automatiquement au premier lancement).
 2. Double-cliquer sur **`Formater les CV.bat`** (on peut aussi glisser-déposer des fichiers ou dossiers sur le `.bat`).
 3. Résultats dans **`sortie/`** :
@@ -106,7 +106,7 @@ reproductible.
 
 ```mermaid
 flowchart TD
-    A[CV source<br/>PDF / DOCX / image] --> B[1. Lecture<br/>texte, liens, OCR, photos candidates, date du PDF]
+    A[CV source<br/>PDF / DOCX / PPTX / image] --> B[1. Lecture<br/>texte, liens, OCR, photos candidates, date du PDF]
     B --> C{Extraction déjà<br/>en cache ?}
     C -- non --> D[2. Extraction GPT-6 Luna<br/>JSON strict, mot pour mot]
     C -- oui --> E
@@ -129,7 +129,9 @@ tant que le CV source n'a pas changé.
 
 ### 3.1 Lecture du CV source — `pdf_source.py`, `ocr.py`
 
-- **Conversion** : Word/ODT/RTF → PDF via LibreOffice (Word en secours) ; images → PDF via PyMuPDF.
+- **Conversion** : Word/ODT/RTF → PDF via LibreOffice (Word en secours) ; PowerPoint (PPTX, PPT) → PDF de même (PowerPoint en
+  secours), avec une remarque dans le rapport si le fichier semble contenir plusieurs personnes, ne pas être un CV
+  ou avoir des diapositives masquées ; un `CV.pptx` rangé à côté d'un `CV.pdf` n'est pas traité deux fois ; images → PDF via PyMuPDF.
 - **Texte** : extrait deux fois (ordre du flux PDF + ordre de lecture), car les CV multi-colonnes mélangent
   l'ordre du texte. Normalisation : ligatures, accents LaTeX séparés (« Ing´enieur » → « Ingénieur »).
 - **Liens hypertextes** du PDF : récupèrent par exemple l'URL LinkedIn cachée derrière une icône.
@@ -520,6 +522,7 @@ cv_formatter/
   render_pptx.py   remplissage du modèle : en-tête, colonne droite, pagination, pages de suite
   export_pdf.py    PPTX → PDF via PowerPoint (polices intégrées) ou LibreOffice calé
   libreoffice.py   copie du PPTX calée sur le rendu de PowerPoint, pour LibreOffice (3.11)
+  powerpoint.py    remarques sur les CV sources en PowerPoint (plusieurs personnes, pas un CV, masquées)
   visage.py        contrôle de la photo : détection de visage (YuNet / OpenCV)
   fonts.py         polices Lexend : installation (Windows, Linux), intégration au PPTX (EOT)
   anonymisation.py, rapport.py, config.py

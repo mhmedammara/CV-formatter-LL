@@ -258,7 +258,7 @@ def test_historique_nomme_le_consultant_d_un_lot_anonyme(tmp_path: Path, monkeyp
 
 def test_job_garde_l_original_d_un_cv_extrait_d_un_zip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Export Google Drive déposé en .zip : chaque CV qu'il contient a son original, téléchargeable seul et rangé
-    dans « CV d'origine » ; ce qui n'est pas un CV (un PowerPoint) et le dossier décompressé ne sont pas repris."""
+    dans « CV d'origine » ; ce qui n'est pas un CV (un tableur, signalé dans le rapport) et le dossier décompressé ne sont pas repris."""
     monkeypatch.setattr(lots, "DONNEES", tmp_path / "donnees")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setattr(cli, "export_pdfs", lambda pptx: PdfExport())
@@ -267,13 +267,16 @@ def test_job_garde_l_original_d_un_cv_extrait_d_un_zip(tmp_path: Path, monkeypat
     (lot.dossier / "entree").mkdir(parents=True)
     with zipfile.ZipFile(lot.dossier / "entree" / "export.zip", "w") as archive:
         archive.writestr(f"Candidats/{source.name}", source.read_bytes())
-        archive.writestr("Candidats/Présentation.pptx", b"pas un CV")
+        archive.writestr("Candidats/Tarifs.xlsx", b"pas un CV")
     lot.fichiers, lot.lance_le = [{"nom": "export.zip", "taille": 1}], lots.maintenant()
     lot.enregistrer()
     assert traitement.traiter(lot.id) == 0
     sortie = lot.dossier / "sortie"
     cv = json.loads((sortie / "nominatif" / "rapport.json").read_text(encoding="utf-8"))["cv"][0]
     assert cv["source"] == source.name and cv["original"] == f"originaux/{source.name}"
+    rapport = json.loads((sortie / "nominatif" / "rapport.json").read_text(encoding="utf-8"))
+    assert rapport["ignores"] == ["Tarifs.xlsx (format non pris en charge)"]
+    assert "Tarifs.xlsx" in (sortie / "nominatif" / "rapport.md").read_text(encoding="utf-8")
     assert not (sortie / "nominatif" / "_entree_zip").exists()
     client = TestClient(web_app.app)
     reponse = client.get(f"/api/lots/{lot.id}/resultats/nominatif/originaux/{source.name}?apercu=1")
@@ -281,7 +284,7 @@ def test_job_garde_l_original_d_un_cv_extrait_d_un_zip(tmp_path: Path, monkeypat
     with zipfile.ZipFile(sortie / "resultats.zip") as archive:
         noms = archive.namelist()
     assert f"CV d'origine/{source.name}" in noms
-    assert not any("_entree_zip" in n or n.endswith((".zip", "Présentation.pptx")) for n in noms)
+    assert not any("_entree_zip" in n or n.endswith((".zip", "Tarifs.xlsx")) for n in noms)
 
 
 def test_job_signale_une_archive_illisible(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -306,7 +309,7 @@ def test_job_explique_un_lot_sans_cv(tmp_path: Path, monkeypatch: pytest.MonkeyP
         (lot.dossier / "entree").mkdir(parents=True)
         if presents:
             with zipfile.ZipFile(lot.dossier / "entree" / "export.zip", "w") as archive:
-                archive.writestr("Présentation.pptx", b"pas un CV")
+                archive.writestr("Tarifs.xlsx", b"pas un CV")
         lot.fichiers, lot.lance_le = [{"nom": "export.zip", "taille": 1}], lots.maintenant()
         lot.enregistrer()
         assert traitement.traiter(lot.id) == 1

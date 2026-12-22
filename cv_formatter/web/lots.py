@@ -36,7 +36,7 @@ DONNEES = Path(os.environ.get("CV_FORMATTER_DONNEES") or PROJECT_ROOT / "donnees
 RETENTION_JOURS = int(os.environ.get("CV_FORMATTER_RETENTION_JOURS", "30"))
 MAX_FICHIERS = int(os.environ.get("CV_FORMATTER_MAX_FICHIERS", "50"))
 MAX_TAILLE = 30 * 1024 * 1024  # Cloud Run refuse les requêtes de plus de 32 Mio
-EXTENSIONS = {".pdf", ".docx", ".doc", ".odt", ".rtf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".zip"}
+EXTENSIONS = {".pdf", ".docx", ".doc", ".odt", ".rtf", ".pptx", ".ppt", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".zip"}
 VERSIONS = {"nominatif": "CV nominatifs", "anonyme": "CV anonymes"}
 _ID = re.compile(r"^[0-9a-f]{32}$")
 

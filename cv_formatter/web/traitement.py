@@ -75,7 +75,7 @@ def _aucun_cv(lot: lots.Lot, recus: set[str]) -> str:
     if absents:
         return f"fichiers déposés introuvables ({', '.join(absents)}) : relancez-les dans un nouveau lot"
     return (f"aucun CV trouvé dans les fichiers déposés ({', '.join(noms)}). Une archive .zip doit contenir directement "
-            "des PDF, des documents Word ou des images (pas de PowerPoint ni d'autre .zip)")
+            "des PDF, des documents Word ou PowerPoint, ou des images (pas d'autre .zip)")
 
 
 def traiter(lot_id: str) -> int:

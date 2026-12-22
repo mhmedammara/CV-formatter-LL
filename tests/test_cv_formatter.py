@@ -425,7 +425,7 @@ def test_originals_are_copied_under_unique_names(tmp_path: Path):
     with zipfile.ZipFile(tmp_path / "drive.zip", "w") as archive:
         archive.writestr("Equipe A/CV.pdf", b"%PDF-1.4 A")
         archive.writestr("Equipe B/CV.pdf", b"%PDF-1.4 B")
-        archive.writestr("Equipe B/modele.pptx", b"pas un CV")
+        archive.writestr("Equipe B/modele.xlsx", b"pas un CV")
     output = tmp_path / "sortie"
     jobs = make_jobs(collect_files([tmp_path / "drive.zip"], output), tmp_path / "cache", by_hash=True)
     copy_originals(jobs, output / "originaux")

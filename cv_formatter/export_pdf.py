@@ -52,6 +52,28 @@ def office_application(prog_id: str) -> Any:
     return getattr(win32com.client, "DispatchEx")(prog_id)
 
 
+def powerpoint_to_pdf(source: Path, pdf: Path) -> Path:
+    """CV source en PowerPoint, sans LibreOffice (poste Windows). Le fichier d'origine n'est pas modifié."""
+    import pythoncom
+
+    pythoncom.CoInitialize()
+    try:
+        app = office_application("PowerPoint.Application")
+        already_open = app.Presentations.Count > 0
+        try:
+            presentation = app.Presentations.Open(str(source.resolve()), MSO_TRUE, MSO_FALSE, MSO_FALSE)
+            try:
+                presentation.SaveAs(str(pdf), PP_SAVE_AS_PDF)
+            finally:
+                presentation.Close()
+        finally:
+            if not already_open and app.Presentations.Count == 0:
+                app.Quit()
+    finally:
+        pythoncom.CoUninitialize()
+    return pdf
+
+
 def _export_with_powerpoint(jobs: list[tuple[Path, Path]]) -> dict[Path, str]:
     import pythoncom
 

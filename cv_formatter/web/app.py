@@ -128,7 +128,7 @@ async def deposer(lot_id: str, fichier: UploadFile = File(...)) -> dict[str, Any
         raise HTTPException(413, f"{lots.MAX_FICHIERS} fichiers au plus par lot.")
     nom = lots.nom_de_fichier(fichier.filename or "cv", {f["nom"] for f in lot.fichiers})
     if Path(nom).suffix.lower() not in lots.EXTENSIONS:
-        raise HTTPException(415, "Format non pris en charge : PDF, Word (DOCX, DOC, ODT, RTF), image ou .zip.")
+        raise HTTPException(415, "Format non pris en charge : PDF, Word (DOCX, DOC, ODT, RTF), PowerPoint (PPTX, PPT), image ou .zip.")
     contenu = await fichier.read(lots.MAX_TAILLE + 1)
     if len(contenu) > lots.MAX_TAILLE:
         raise HTTPException(413, f"Fichier trop volumineux (plus de {lots.MAX_TAILLE // (1024 * 1024)} Mo).")

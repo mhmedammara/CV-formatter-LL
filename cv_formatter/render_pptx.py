@@ -672,7 +672,8 @@ def _right_column(t: Template, cv: CV, notes: list[str]) -> None:
     if lost:
         notes.append("Faute de place sur la page, non affichés (conservés dans le JSON) — " + " ; ".join(lost))
     if factor < 1.0:
-        notes.append(f"Colonne de droite réduite à {int(factor * 100)} % pour tenir sur la page")
+        notes.append(f"Texte de la colonne de droite réduit à {int(factor * 100)} % de sa taille pour tenir sur la page "
+                     "(cette réduction ne supprime rien)")
     used = {id(box) for box, _ in comp} | {id(box) for _, box, _ in sections}
     for box in boxes.values():
         if box is not None and id(box) not in used:

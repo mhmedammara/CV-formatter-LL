@@ -190,6 +190,8 @@ def test_employer_named_only_in_cv_header_is_detached():
     exp = checked.experiences[0]
     assert (exp.entreprise, exp.client) == ("Clem’", None)
     assert any(f.text == "Logiclever" and f.action == "retiré" and "en-tête" in f.reason for f in findings)
+    report = CVReport(source="cv.pdf", findings=findings)  # rapport : une correction, pas un retrait
+    assert [(f.text, f.remplacement) for f in report.corrected] == [("Logiclever", "Clem’")] and report.removed == []
 
 
 def test_employer_named_only_in_email_domain_is_detached():

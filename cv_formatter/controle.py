@@ -206,14 +206,15 @@ def _correct_experience(exp: Experience, bad: dict[str, tuple[Claim, Verdict]], 
     findings: list[Finding] = []
     action = "retiré" if apply else "à vérifier"
 
-    def note(attr: str, extra: str = "") -> None:
+    def note(attr: str, extra: str = "", replacement: str = "") -> None:
         claim, verdict = bad[attr]
-        findings.append(Finding(claim.path, claim.label, getattr(exp, attr) or "", _reason(verdict) + extra, action))
+        findings.append(Finding(claim.path, claim.label, getattr(exp, attr) or "", _reason(verdict) + extra, action, replacement if apply else ""))
 
     if "entreprise" in bad:
         client_absent = "client" in bad and bad["client"][1].statut == "absent"
         promote = bool(exp.client) and not client_absent
-        note("entreprise", f" — employeur retiré ; « {exp.client} » affiché comme entreprise" if promote else " — employeur retiré")
+        note("entreprise", f" — employeur retiré ; « {exp.client} » affiché comme entreprise" if promote else " — employeur retiré",
+             (exp.client or "") if promote else "")
         if "client" in bad and not promote:
             note("client")
         if apply:

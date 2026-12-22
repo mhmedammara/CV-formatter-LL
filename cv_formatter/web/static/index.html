@@ -104,7 +104,9 @@ legend { font-weight: 600; margin-bottom: 8px; }
 .badge { font-size: 12px; padding: 3px 9px; border-radius: 20px; font-weight: 500; }
 .badge.ok { background: var(--vert-pale); color: var(--vert); }
 .badge.verifier { background: var(--ambre-pale); color: var(--ambre); }
-.badge.retire { background: #eceef4; color: #3d4152; }
+.badge.retire { background: var(--rouge-pale); color: var(--rouge); }
+.badge.corrige { background: var(--bleu-pale); color: var(--bleu); }
+.badge.remarque { background: #eceef4; color: #3d4152; }
 .badge.echec { background: var(--rouge-pale); color: var(--rouge); }
 .liens { display: flex; gap: 6px; }
 details { margin-top: 10px; }
@@ -114,6 +116,14 @@ summary { cursor: pointer; color: var(--bleu); font-size: 14px; font-weight: 500
 .detail ul { margin: 0; padding-left: 18px; }
 .detail li { margin: 3px 0; }
 .detail .raison { color: var(--gris); }
+.groupe { --teinte: #9a9eb5; margin-top: 14px; }
+.groupe.verifier { --teinte: var(--ambre); } .groupe.corrige { --teinte: var(--bleu); } .groupe.retire { --teinte: var(--rouge); }
+.detail .groupe h3 { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; margin: 0 0 6px; }
+.groupe h3 small { font-weight: 400; color: var(--gris); }
+.detail .groupe ul { list-style: none; padding: 0 0 0 12px; border-left: 3px solid var(--teinte); }
+.detail .groupe li { margin: 6px 0; }
+.groupe li .raison { display: block; font-size: 13px; }
+.infos { margin-top: 18px; border-top: 1px solid var(--trait); }
 .historique a { display: flex; gap: 12px; align-items: center; padding: 12px 6px; border-bottom: 1px solid var(--trait); text-decoration: none; color: var(--encre); }
 .historique a:hover { background: var(--fond); }
 .historique .quand { flex: 0 0 195px; font-weight: 500; font-variant-numeric: tabular-nums; }  /* largeur fixe : noms alignés */
@@ -392,15 +402,27 @@ function carteCV(cv, lien) {
   if (cv.erreur) return `<div class="cv"><div class="cv-haut"><div class="ident"><strong>${esc(cv.source)}</strong><small>${esc(cv.erreur)}</small></div>
     <div class="badges"><span class="badge echec">Échec</span></div>
     <div class="liens">${original(cv, lien)}</div></div></div>`;
-  const verifier = cv.a_verifier.length, retires = cv.retires.length, alertes = cv.avertissements.length;
+  // Lots traités avant la liste « corriges » : les corrections se reconnaissent au motif.
+  const estCorrection = (f) => !cv.corriges && /employeur corrigé|affiché comme entreprise/.test(f.raison);
+  const corriges = cv.corriges || cv.retires.filter(estCorrection);
+  const supprimes = cv.retires.filter((f) => !estCorrection(f));
+  const verifier = cv.a_verifier.length, corrections = corriges.length, retires = supprimes.length, alertes = cv.avertissements.length;
+  const pluriel = (n) => n > 1 ? "s" : "";
   const badges = [
     verifier ? `<span class="badge verifier">${verifier} à vérifier</span>` : "",
-    retires ? `<span class="badge retire">${retires} retiré${retires > 1 ? "s" : ""}</span>` : "",
-    alertes ? `<span class="badge verifier">${alertes} remarque${alertes > 1 ? "s" : ""}</span>` : "",
-    !verifier && !retires && !alertes ? `<span class="badge ok">Rien à signaler</span>` : "",
+    corrections ? `<span class="badge corrige">${corrections} corrigé${pluriel(corrections)}</span>` : "",
+    retires ? `<span class="badge retire">${retires} retiré${pluriel(retires)}</span>` : "",
+    alertes ? `<span class="badge remarque">${alertes} remarque${pluriel(alertes)}</span>` : "",
+    !verifier && !corrections && !retires && !alertes ? `<span class="badge ok">Rien à signaler</span>` : "",
   ].join("");
   const liste = (titre, items, rendu) => items.length ? `<h3>${titre}</h3><ul>${items.map(rendu).join("")}</ul>` : "";
-  const element = (f) => `<li><strong>${esc(f.rubrique)}</strong> : « ${esc(f.texte)} » <span class="raison">— ${esc(f.raison)}</span></li>`;
+  const element = (f) => `<li><strong>${esc(f.rubrique)}</strong> : « ${esc(f.texte)} »<span class="raison">${esc(f.raison)}</span></li>`;
+  const correction = (f) => {
+    const nouveau = f.remplacement || (f.raison.match(/(?:poste listé sous |— employeur retiré ; )« (.+?) »/) || [])[1];
+    return nouveau ? `<li><strong>${esc(f.rubrique)}</strong> : <s>${esc(f.texte)}</s> → <strong>${esc(nouveau)}</strong><span class="raison">${esc(f.raison)}</span></li>` : element(f);
+  };
+  const groupe = (classe, titre, aide, items, rendu) => items.length ? `<div class="groupe ${classe}">
+      <h3><span class="badge ${classe}">${titre} · ${items.length}</span><small>${aide}</small></h3><ul>${items.map(rendu).join("")}</ul></div>` : "";
   const texte = (t) => `<li>${esc(t)}</li>`;
   return `<div class="cv"><div class="cv-haut">
       ${cv.photo_fichier && !cv.photo_retiree ? `<img src="${lien(cv.photo_fichier, true)}" alt="">` : ""}
@@ -412,14 +434,15 @@ function carteCV(cv, lien) {
         ${cv.photo_fichier && !cv.photo_retiree && cv.pptx ? `<a class="bouton second petit" href="${lien(cv.photo_fichier)}${lien(cv.photo_fichier).includes("?") ? "&" : "?"}nom=${encodeURIComponent(cv.pptx.replace(/\.pptx$/i, ".jpg"))}">Photo</a>` : ""}
         ${original(cv, lien)}</div></div>
     <details><summary>Détail du contrôle</summary><div class="detail">
-      ${liste("À vérifier", cv.a_verifier, element)}
-      ${liste("Retiré ou corrigé (non prouvé par le CV d'origine)", cv.retires, element)}
-      ${liste("Remarques", cv.avertissements, texte)}
-      <h3>Pastille d'expérience</h3><ul><li>${esc(cv.experience)}</li></ul>
+      ${groupe("verifier", "À vérifier", "conservé sur le CV, à confirmer avant envoi", cv.a_verifier, element)}
+      ${groupe("corrige", "Corrigé", "valeur remplacée sur le CV", corriges, correction)}
+      ${groupe("retire", "Retiré", "non prouvé par le CV d'origine, absent du CV produit", supprimes, element)}
+      ${groupe("remarque", "Remarques", "pour information", cv.avertissements, texte)}
+      <div class="infos"><h3>Pastille d'expérience</h3><ul><li>${esc(cv.experience)}</li></ul>
       ${liste("Mise en page", cv.mise_en_page, texte)}
       ${cv.sections_non_reprises.length ? `<h3>Sections du CV non reprises</h3><ul><li>${esc(cv.sections_non_reprises.join(", "))}</li></ul>` : ""}
       <h3>Photo</h3><ul><li>${esc(cv.photo)}</li></ul>
-    </div></details></div>`;
+    </div></div></details></div>`;
 }
 
 const CHARGEMENT = `<div class="chargement" role="status"><span class="spinner"></span>Chargement…</div>`;

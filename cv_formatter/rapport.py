@@ -37,7 +37,11 @@ class CVReport:
 
     @property
     def removed(self) -> list[Finding]:
-        return [f for f in self.findings if f.action == "retiré"]
+        return [f for f in self.findings if f.action == "retiré" and not f.remplacement]
+
+    @property
+    def corrected(self) -> list[Finding]:
+        return [f for f in self.findings if f.action == "retiré" and f.remplacement]
 
     @property
     def to_check(self) -> list[Finding]:
@@ -46,7 +50,8 @@ class CVReport:
 
 def _line(f: Finding) -> str:
     text = f.text if len(f.text) <= 160 else f.text[:157] + "…"
-    return f"- **{f.label}** : « {text} » — {f.reason}"
+    new = f" → « {f.remplacement} »" if f.remplacement else ""
+    return f"- **{f.label}** : « {text} »{new} — {f.reason}"
 
 
 def write_report(reports: list[CVReport], target: Path, settings: str) -> Path:
@@ -88,8 +93,11 @@ def write_report(reports: list[CVReport], target: Path, settings: str) -> Path:
             lines.append(f"- Mise en page : {note}")
         for warning in r.warnings:
             lines.append(f"- ⚠️ {warning}")
+        if r.corrected:
+            lines += ["", "**Éléments corrigés (d'après le CV d'origine)**", ""]
+            lines += [_line(f) for f in r.corrected]
         if r.removed:
-            lines += ["", "**Éléments retirés ou corrigés (non prouvés par le CV d'origine)**", ""]
+            lines += ["", "**Éléments retirés (non prouvés par le CV d'origine)**", ""]
             lines += [_line(f) for f in r.removed]
         if r.to_check:
             lines += ["", "**À vérifier**", ""]
@@ -102,7 +110,8 @@ def write_report(reports: list[CVReport], target: Path, settings: str) -> Path:
 
 
 def _finding(f: Finding) -> dict[str, str]:
-    return {"rubrique": f.label, "texte": f.text, "raison": f.reason}
+    entry = {"rubrique": f.label, "texte": f.text, "raison": f.reason}
+    return entry | {"remplacement": f.remplacement} if f.remplacement else entry
 
 
 def write_report_json(reports: list[CVReport], target: Path, settings: str) -> Path:
@@ -133,6 +142,7 @@ def write_report_json(reports: list[CVReport], target: Path, settings: str) -> P
             "mise_en_page": r.layout_notes,
             "avertissements": r.warnings,
             "retires": [_finding(f) for f in r.removed],
+            "corriges": [_finding(f) for f in r.corrected],
             "a_verifier": [_finding(f) for f in r.to_check],
         })
     data = {"genere_le": dt.datetime.now().isoformat(timespec="seconds"), "parametres": settings, "cv": entries}

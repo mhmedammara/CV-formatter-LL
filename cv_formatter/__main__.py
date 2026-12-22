@@ -593,7 +593,7 @@ def run(args: argparse.Namespace, progress: Progress | None = None) -> int:
         if r.error:
             print(f"  ✗ {r.source} : {r.error}")
         else:
-            details = f"{r.pages} p., {len(r.removed)} retiré(s), {len(r.to_check)} à vérifier"
+            details = f"{r.pages} p., {len(r.removed)} retiré(s), {len(r.corrected)} corrigé(s), {len(r.to_check)} à vérifier"
             print(f"  ✓ {r.name} ({details}) ← {r.source}")
     print(f"\nRésultats : {output}\nRapport   : {report_path}")
     if args.ouvrir and os.name == "nt":

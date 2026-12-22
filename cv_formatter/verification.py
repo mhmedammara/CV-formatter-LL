@@ -108,6 +108,7 @@ class Finding:
     text: str
     reason: str
     action: str  # "retiré" | "à vérifier"
+    remplacement: str = ""  # valeur mise à la place de `text` : « retiré » devient alors une correction
 
 
 @dataclass
@@ -238,10 +239,11 @@ class Verifier:
         self.findings: list[Finding] = []
 
     # -- utilitaires --
-    def _flag(self, path: FieldPath, label: str, text: str, reason: str, removable: bool = True) -> bool:
+    def _flag(self, path: FieldPath, label: str, text: str, reason: str, removable: bool = True,
+              replacement: str = "") -> bool:
         """Enregistre un constat ; renvoie True si l'élément doit être retiré."""
         remove = removable and self.apply
-        self.findings.append(Finding(path, label, text, reason, "retiré" if remove else "à vérifier"))
+        self.findings.append(Finding(path, label, text, reason, "retiré" if remove else "à vérifier", replacement if remove else ""))
         return remove
 
     def _check(self, path: FieldPath, label: str, text: str | None, removable: bool = True, wording: bool = True) -> bool:
@@ -320,7 +322,7 @@ class Verifier:
             if why:
                 promote = exp.client
                 reason = why + (f" — employeur retiré ; « {promote} » affiché comme entreprise" if promote else "")
-                if self._flag(base + ("entreprise",), f"{name} — Entreprise", exp.entreprise, reason):
+                if self._flag(base + ("entreprise",), f"{name} — Entreprise", exp.entreprise, reason, replacement=promote or ""):
                     exp.entreprise, exp.client = (promote, None) if promote else (None, exp.client)
 
     def _linkedin_employers(self) -> None:
@@ -338,7 +340,7 @@ class Verifier:
             reason = f"export LinkedIn : poste listé sous « {role.company} », employeur corrigé"
             if cited:
                 reason += f" ; « {old} », cité dans la description du poste, affiché comme client"
-            if self._flag(("experiences", i, "entreprise"), f"{name} — Entreprise", old or "(aucune)", reason):
+            if self._flag(("experiences", i, "entreprise"), f"{name} — Entreprise", old or "(aucune)", reason, replacement=role.company):
                 if cited:
                     exp.client = old
                 if exp.client and _same_org(exp.client, role.company):

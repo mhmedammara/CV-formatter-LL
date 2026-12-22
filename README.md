@@ -399,7 +399,7 @@ conservés (pratique habituelle d'un dossier de compétences).
 
 `rapport.md`, un bloc par CV : fichiers produits, origine de l'extraction, contre-vérification, photo, calcul
 de la pastille, sections non reprises (hobbies, « À propos »…), ajustements de mise en page, avertissements,
-**éléments retirés** et **éléments à vérifier** avec la raison de chacun. `rapport.json` : même contenu, structuré
+**éléments corrigés** (ancienne → nouvelle valeur), **retirés** et **à vérifier** avec la raison de chacun. `rapport.json` : même contenu, structuré
 (affiché par la page web).
 
 ### 3.11 Rendu PDF sous Linux : calage sur PowerPoint — `libreoffice.py`

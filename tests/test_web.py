@@ -296,6 +296,28 @@ def test_job_signale_une_archive_illisible(tmp_path: Path, monkeypatch: pytest.M
     assert rapport["cv"][0]["source"] == "export.zip" and "archive ignorée" in rapport["cv"][0]["erreur"]
 
 
+def test_job_explique_un_lot_sans_cv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Aucun CV dans le lot : rien n'est produit (pas de dossier sortie/). Le message le dit, au lieu d'une
+    FileNotFoundError sur resultats.zip."""
+    monkeypatch.setattr(lots, "DONNEES", tmp_path / "donnees")
+
+    def message(presents: bool) -> str:
+        lot = lots.creer("jeanne@logiclever.com", lots.Options(["nominatif", "anonyme"]))
+        (lot.dossier / "entree").mkdir(parents=True)
+        if presents:
+            with zipfile.ZipFile(lot.dossier / "entree" / "export.zip", "w") as archive:
+                archive.writestr("Présentation.pptx", b"pas un CV")
+        lot.fichiers, lot.lance_le = [{"nom": "export.zip", "taille": 1}], lots.maintenant()
+        lot.enregistrer()
+        assert traitement.traiter(lot.id) == 1
+        statut = lots.statut(lots.charger(lot.id))
+        assert statut["etat"] == "echec"
+        return statut["message"]
+
+    assert "aucun CV trouvé" in message(True) and "export.zip" in message(True)
+    assert "introuvables (export.zip)" in message(False)
+
+
 def test_lot_termine_garde_en_memoire(client: TestClient):
     """Un lot terminé ne change plus : il est servi sans relire le bucket ; un lot en cours est toujours relu."""
     lot = _nouveau(client)

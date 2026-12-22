@@ -68,6 +68,16 @@ def _copier_resultats(source: Path, cible: Path) -> list[Path]:
     return copies
 
 
+def _aucun_cv(lot: lots.Lot, recus: set[str]) -> str:
+    """Raison affichée quand rien n'a été produit : fichiers absents du bucket, ou sans CV exploitable."""
+    noms = [f["nom"] for f in lot.fichiers]
+    absents = [n for n in noms if n not in recus]
+    if absents:
+        return f"fichiers déposés introuvables ({', '.join(absents)}) : relancez-les dans un nouveau lot"
+    return (f"aucun CV trouvé dans les fichiers déposés ({', '.join(noms)}). Une archive .zip doit contenir directement "
+            "des PDF, des documents Word ou des images (pas de PowerPoint ni d'autre .zip)")
+
+
 def traiter(lot_id: str) -> int:
     from ..__main__ import parse_args, run
 
@@ -82,6 +92,7 @@ def traiter(lot_id: str) -> int:
         travail = Path(tmp)
         entree = travail / "entree"
         shutil.copytree(lot.dossier / "entree", entree)
+        recus = {f.name for f in entree.iterdir()}
         for version in versions:
             avancement.version = version
             sortie = travail / "sortie" / version
@@ -97,22 +108,30 @@ def traiter(lot_id: str) -> int:
             with contextlib.redirect_stdout(io.StringIO()):
                 codes.append(run(parse_args(arguments), progress=avancement))
         copies = _copier_resultats(travail / "sortie", sortie_lot)
-    # Archive de tout le lot : PPTX, PDF, rapports et photos du rapport, rangés par version, puis les CV d'origine
-    # (un fichier par CV, y compris ceux extraits d'un .zip ; identiques d'une version à l'autre : une seule fois).
-    # Photo retenue : nommée d'après le CV (« CV Logiclever - Jean DUPONT.jpg ») plutôt que l'empreinte du fichier.
-    noms_photos: dict[Path, Path] = {}
-    for version in versions:
-        for cv in (lots.lire_json(sortie_lot / version / "rapport.json") or {}).get("cv", []):
-            if cv.get("photo_fichier") and cv.get("pptx") and not cv.get("photo_retiree"):
-                noms_photos[Path(version, cv["photo_fichier"])] = Path(version, Path(cv["pptx"]).with_suffix(".jpg"))
-    with zipfile.ZipFile(sortie_lot / "resultats.zip", "w", zipfile.ZIP_DEFLATED) as archive:
-        for relatif in copies:
-            if relatif.parts[1:-1] == ("originaux",):
-                if relatif.parts[0] == versions[0]:
-                    archive.write(sortie_lot / relatif, f"CV d'origine/{relatif.name}")
-            elif relatif.name != "rapport.json":
-                dans_zip = noms_photos.get(relatif, relatif)
-                archive.write(sortie_lot / relatif, f"{lots.VERSIONS[dans_zip.parts[0]]}/{Path(*dans_zip.parts[1:])}")
+        if not copies:  # aucun CV trouvé : pas même de rapport, ni de dossier sortie/ où ranger une archive
+            lots.ecrire_statut(lot_id, "echec", message=_aucun_cv(lot, recus))
+            print(f"lot {lot_id} : aucun CV trouvé, codes {codes}")
+            return 1
+        # Archive de tout le lot : PPTX, PDF, rapports et photos du rapport, rangés par version, puis les CV d'origine
+        # (un fichier par CV, y compris ceux extraits d'un .zip ; identiques d'une version à l'autre : une seule fois).
+        # Photo retenue : nommée d'après le CV (« CV Logiclever - Jean DUPONT.jpg ») plutôt que l'empreinte du fichier.
+        noms_photos: dict[Path, Path] = {}
+        for version in versions:
+            for cv in (lots.lire_json(sortie_lot / version / "rapport.json") or {}).get("cv", []):
+                if cv.get("photo_fichier") and cv.get("pptx") and not cv.get("photo_retiree"):
+                    noms_photos[Path(version, cv["photo_fichier"])] = Path(version, Path(cv["pptx"]).with_suffix(".jpg"))
+        # Écrite sur le disque local puis copiée d'un trait : zipfile revient en arrière dans le fichier, ce que le
+        # bucket monté gère mal.
+        archive_locale = travail / "resultats.zip"
+        with zipfile.ZipFile(archive_locale, "w", zipfile.ZIP_DEFLATED) as archive:
+            for relatif in copies:
+                if relatif.parts[1:-1] == ("originaux",):
+                    if relatif.parts[0] == versions[0]:
+                        archive.write(sortie_lot / relatif, f"CV d'origine/{relatif.name}")
+                elif relatif.name != "rapport.json":
+                    dans_zip = noms_photos.get(relatif, relatif)
+                    archive.write(sortie_lot / relatif, f"{lots.VERSIONS[dans_zip.parts[0]]}/{Path(*dans_zip.parts[1:])}")
+        shutil.copyfile(archive_locale, sortie_lot / "resultats.zip")
     reussi = all(code in (0, 1) for code in codes)  # 1 : au moins un CV en échec (détaillé dans le rapport)
     lots.ecrire_statut(lot_id, "termine" if reussi else "echec", **({} if reussi else {"message": "aucun CV n'a pu être traité"}))
     print(f"lot {lot_id} : {len(lot.fichiers)} fichier(s), versions {'+'.join(versions)}, codes {codes}")

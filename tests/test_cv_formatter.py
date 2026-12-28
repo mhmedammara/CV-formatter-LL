@@ -860,6 +860,25 @@ def test_anonymisation_leaks_nothing():
     assert anon.contact.localisation == "Lyon (69003)"
 
 
+@pytest.mark.parametrize(
+    ("prenom", "nom", "expected"),
+    [
+        ("Jean", "Dupont", "J. D."),
+        ("Mohamed Amine", "BEN ALI", "M. B."),
+        ("Jean-Pierre", "Dupont", "J. D."),
+        ("Nohaila", "EL GHAZALI", "N. E."),
+        (None, "Jean Pierre Dupont", "J. P."),
+        ("Jean", None, "J."),
+        (None, None, "Consultant"),
+    ],
+)
+def test_initials_are_two_letters_at_most(prenom: str | None, nom: str | None, expected: str):
+    cv = make_cv(prenom=prenom, nom=nom)
+    assert initials(cv) == expected
+    anon = anonymize(cv)
+    assert " ".join(filter(None, (anon.prenom, anon.nom))) == expected
+
+
 def test_extraction_request_shape():
     """L'appel GPT-6 Luna : PDF joint, store=False, sortie stricte, refus détectés."""
     from cv_formatter.extraction import ExtractionError, check_response

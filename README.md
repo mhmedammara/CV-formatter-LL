@@ -70,7 +70,7 @@ PowerPoint (ou, à défaut, LibreOffice) doit être installé pour produire les 
    - **`rapport.md`** : pour chaque CV, ce qui a été retiré, ce qui est à vérifier, comment la pastille
      d'expérience a été calculée, ce qui a été masqué faute de place — **à lire avant tout envoi**.
 
-**Version anonyme** : `Formater les CV (anonymes).bat` → dossier `sortie anonyme/` (initiales, pas de photo,
+**Version anonyme** : `Formater les CV (anonymes).bat` → dossier `sortie anonyme/` (deux initiales, pas de photo,
 ni e-mail, ni téléphone, ni LinkedIn ; la ville et le titre sont conservés).
 
 ### Ligne de commande
@@ -82,7 +82,7 @@ python -m cv_formatter [dossiers | fichiers | .zip] [options]
 | Option | Effet |
 |---|---|
 | *(aucune entrée)* | traite le dossier `Input` du projet (CV et `.zip` qu'il contient) |
-| `--anonymiser` | CV anonyme : initiales, ni photo, ni e-mail/téléphone/LinkedIn ; nom retiré du texte, des noms de fichiers et des métadonnées |
+| `--anonymiser` | CV anonyme : deux initiales (prénom et nom, même composés), ni photo, ni e-mail/téléphone/LinkedIn ; nom retiré du texte, des noms de fichiers et des métadonnées |
 | `--sans-coordonnees` | retire e-mail, téléphone, localisation et LinkedIn (nom et photo conservés) |
 | `--pages-max N` | nombre de pages maximal (défaut : 1 page si le CV d'origine tient sur une page, sinon pages de suite réservées aux expériences) |
 | `--depuis-json` | régénère **sans appeler l'API**, à partir des extractions enregistrées (après correction manuelle) |
@@ -392,7 +392,7 @@ récente à la plus ancienne ; une formation également rangée en certification
 
 ### 3.9 Anonymisation — `anonymisation.py`
 
-Initiales à la place du nom (titre conservé) ; pas de photo, d'e-mail, de téléphone ni de LinkedIn (la ville
+Deux initiales à la place du nom, même composé (titre conservé) ; pas de photo, d'e-mail, de téléphone ni de LinkedIn (la ville
 reste) ; nom, e-mails, téléphones et URL LinkedIn effacés de **tout** le texte ; métadonnées neutres ;
 fichiers nommés « CV Logiclever - N. A. - Titre (anonyme) ». Les noms d'employeurs et de clients sont
 conservés (pratique habituelle d'un dossier de compétences).

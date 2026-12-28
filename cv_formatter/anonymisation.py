@@ -14,13 +14,13 @@ PHONE_CANDIDATE = re.compile(r"(?:\(\s*\+?\d{1,3}\s*\)|\+)?[\d(][\d\s.\-()]{7,}\
 
 
 def initials(cv: CV) -> str:
-    parts: list[str] = []
-    for name in (cv.prenom, cv.nom):
-        for word in (name or "").split():
-            pieces = [seg for seg in word.split("-") if seg]
-            if pieces:
-                parts.append("-".join(seg[0].upper() + "." for seg in pieces))
-    return " ".join(parts) or "Consultant"
+    """Deux initiales au plus : prénom puis nom, même composés (« Mohamed Amine BEN ALI » → « M. B. »,
+    « Jean-Pierre DUPONT » → « J. D. »). Si l'un des deux champs est vide, les deux premiers mots de l'autre."""
+    words = [[w.strip("-") for w in (name or "").split() if w.strip("-")] for name in (cv.prenom, cv.nom)]
+    chosen = [w[0] for w in words if w]
+    if len(chosen) == 1:
+        chosen = (words[0] or words[1])[:2]
+    return " ".join(w[0].upper() + "." for w in chosen) or "Consultant"
 
 
 def _scrub_phones(text: str) -> str:
